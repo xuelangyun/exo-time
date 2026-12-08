@@ -34,6 +34,8 @@
     browserPickedPaths: [],
     latestDuplicateScanId: 0,
     envCurrentOS: "",
+    scanEventSource: null,
+    isShuttingDown: false,
     dupDialogState: {
       scanId: 0,
       items: [],
@@ -127,6 +129,8 @@
           submitBatchCategory();
         } else if (dialog.id === "deleteConfirmDialog" && val === "delete") {
           submitBatchDelete();
+        } else if (dialog.id === "exitConfirmDialog" && val === "confirm") {
+          submitSafeExit();
         }
       });
     });
@@ -603,8 +607,9 @@
   }
 
   function connectScanEvents() {
-    if (!("EventSource" in window)) return;
+    if (!("EventSource" in window) || state.isShuttingDown) return;
     const es = new EventSource("/api/scan/events");
+    state.scanEventSource = es;
     es.onmessage = (e) => {
       try {
         const prog = JSON.parse(e.data);
@@ -613,7 +618,12 @@
     };
     es.onerror = () => {
       es.close();
-      setTimeout(connectScanEvents, 4000);
+      if (state.scanEventSource === es) {
+        state.scanEventSource = null;
+      }
+      if (!state.isShuttingDown) {
+        setTimeout(connectScanEvents, 4000);
+      }
     };
   }
 
@@ -1830,6 +1840,54 @@
     document.getElementById("btnDupOverwrite").addEventListener("click", () => resolveSelectedDuplicates("overwrite"));
   }
 
+  // ==================== 安全退出确认与优雅停机 ====================
+  const exitConfirmDialog = document.getElementById("exitConfirmDialog");
+
+  async function submitSafeExit() {
+    state.isShuttingDown = true;
+    const btnExit = document.getElementById("btnSafeExit");
+    if (btnExit) btnExit.disabled = true;
+
+    if (state.scanEventSource) {
+      state.scanEventSource.close();
+      state.scanEventSource = null;
+    }
+
+    showToast("正在安全保存数据并退出服务...");
+    try {
+      await apiFetch("/api/system/shutdown", { method: "POST" });
+    } catch (err) {
+      // 若服务在返回前完成停机或连接提前断开，同样展示已安全退出状态
+    }
+    const overlay = document.getElementById("shutdownOverlay");
+    if (overlay) {
+      overlay.hidden = false;
+    }
+  }
+
+  function initSafeExit() {
+    const btnExit = document.getElementById("btnSafeExit");
+    if (btnExit && exitConfirmDialog) {
+      btnExit.addEventListener("click", () => {
+        const desc = document.getElementById("exitDialogDesc");
+        if (desc) {
+          desc.textContent = state.lastScanRunning
+            ? "当前正在执行磁盘扫描，安全退出将先取消扫描并等待当前批次数据落盘后再关闭本地服务进程。"
+            : "将等待数据库事务安全落盘后关闭本地服务进程，此操作不会删除任何统计数据。";
+        }
+        exitConfirmDialog.showModal();
+      });
+    }
+
+    const btnCloseTab = document.getElementById("btnCloseTab");
+    if (btnCloseTab) {
+      btnCloseTab.addEventListener("click", () => {
+        window.close();
+        showToast("浏览器限制自动关闭标签页，请手动关闭当前页面");
+      });
+    }
+  }
+
   // ==================== 事件绑定与初始化 ====================
   function loadDashboardAndSessions() {
     loadDashboard();
@@ -1958,6 +2016,7 @@
     initThemeToggle();
     initTopBarScrollFallback();
     initDialogs();
+    initSafeExit();
     initEnvSettingsDialog();
     initDuplicateDialog();
     initBrowserEvents();

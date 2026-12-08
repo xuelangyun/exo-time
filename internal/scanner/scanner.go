@@ -32,6 +32,7 @@ type Manager struct {
 	mu                sync.RWMutex                       // 保护当前进度、取消函数与订阅者集合
 	progress          model.ScanProgress                 // 当前或最近一次扫描进度
 	cancelFunc        context.CancelFunc                 // 用于取消正在进行的扫描
+	doneCh            chan struct{}                      // 当前扫描协程结束通知通道
 	subscribers       map[chan model.ScanProgress]struct{} // 实时进度 SSE 订阅通道
 	lastBroadcastTime time.Time                          // 上次节流推送 SSE 的时间戳
 }
@@ -115,6 +116,41 @@ func (m *Manager) Cancel() bool {
 	return false
 }
 
+// CancelAndWait 取消正在运行的扫描并等待任务完成落盘，返回是否在超时内收尾完成
+func (m *Manager) CancelAndWait(timeout time.Duration) bool {
+	m.mu.Lock()
+	cancel := m.cancelFunc
+	running := m.progress.Running
+	done := m.doneCh
+	m.mu.Unlock()
+
+	if !running || done == nil {
+		return true
+	}
+	if cancel != nil {
+		cancel()
+	}
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
+// CloseSubscribers 关闭并清空全部 SSE 进度订阅通道，用于服务优雅退出时释放长连接
+func (m *Manager) CloseSubscribers() {
+	m.mu.Lock()
+	for ch := range m.subscribers {
+		delete(m.subscribers, ch)
+		close(ch)
+	}
+	m.mu.Unlock()
+}
+
 // normalizeScanPaths 合并并去重单路径与多路径参数，校验所有目标路径均为有效目录
 func normalizeScanPaths(req model.ScanRequest) ([]string, error) {
 	rawList := make([]string, 0, len(req.Paths)+1)
@@ -186,7 +222,9 @@ func (m *Manager) StartScan(req model.ScanRequest) (int64, error) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	doneCh := make(chan struct{})
 	m.cancelFunc = cancel
+	m.doneCh = doneCh
 	m.progress = model.ScanProgress{
 		Running:        true,
 		ScanID:         scanID,
@@ -201,13 +239,14 @@ func (m *Manager) StartScan(req model.ScanRequest) (int64, error) {
 
 	m.broadcastProgress(true)
 
-	go m.runScan(ctx, scanID, cleanPaths, joinedPaths, category, req.ForceUpdate, startedAt)
+	go m.runScan(ctx, doneCh, scanID, cleanPaths, joinedPaths, category, req.ForceUpdate, startedAt)
 	return scanID, nil
 }
 
 // runScan 执行“顺序目录遍历 -> 并发解析时长与大小 -> 批量写库”的高速扫描流水线
 func (m *Manager) runScan(
 	ctx context.Context,
+	doneCh chan struct{},
 	scanID int64,
 	paths []string,
 	joinedPaths string,
@@ -215,6 +254,7 @@ func (m *Manager) runScan(
 	forceUpdate bool,
 	startedAt string,
 ) {
+	defer close(doneCh)
 	scanStart := time.Now()
 	scanOS := store.NormalizeOS(runtime.GOOS)
 	ffprobePath, _ := m.store.GetFFprobePath(runtime.GOOS)

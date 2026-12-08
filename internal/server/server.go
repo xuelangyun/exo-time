@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"net/http"
+	"sync"
 
 	"video-stats/internal/scanner"
 	"video-stats/internal/store"
@@ -17,9 +18,12 @@ type ErrorResponse struct {
 
 // Server 封装 HTTP 服务、数据库存储与扫描管理器
 type Server struct {
-	store   *store.Store     // SQLite 存储
-	scanner *scanner.Manager // 扫描任务管理器
-	mux     *http.ServeMux   // HTTP 路由复用器
+	store        *store.Store     // SQLite 存储
+	scanner      *scanner.Manager // 扫描任务管理器
+	mux          *http.ServeMux   // HTTP 路由复用器
+	shutdownMu   sync.RWMutex     // 保护安全退出回调函数
+	onShutdown   func()           // 触发服务优雅退出的回调
+	shutdownOnce sync.Once        // 确保安全退出回调仅执行一次
 }
 
 // New 创建并注册全部 API 与静态页面路由
@@ -42,6 +46,7 @@ func New(st *store.Store, mgr *scanner.Manager) (*Server, error) {
 	s.mux.HandleFunc("GET /api/settings/env", s.handleGetEnvSettings)
 	s.mux.HandleFunc("POST /api/settings/env", s.handleSaveEnvSettings)
 	s.mux.HandleFunc("POST /api/settings/ffprobe/test", s.handleTestFFprobe)
+	s.mux.HandleFunc("POST /api/system/shutdown", s.handleSystemShutdown)
 	s.mux.HandleFunc("GET /api/stats/dashboard", s.handleDashboardStats)
 	s.mux.HandleFunc("GET /api/sessions", s.handleListSessions)
 	s.mux.HandleFunc("POST /api/sessions/category", s.handleBatchUpdateCategory)
@@ -56,6 +61,13 @@ func New(st *store.Store, mgr *scanner.Manager) (*Server, error) {
 	s.mux.Handle("/", http.FileServer(http.FS(subFS)))
 
 	return s, nil
+}
+
+// SetShutdownHandler 注入页面触发安全退出时的优雅停机回调函数
+func (s *Server) SetShutdownHandler(fn func()) {
+	s.shutdownMu.Lock()
+	s.onShutdown = fn
+	s.shutdownMu.Unlock()
 }
 
 // Handler 返回带安全响应头的 HTTP Handler

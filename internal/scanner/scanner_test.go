@@ -147,3 +147,31 @@ func TestScanDuplicateDetectionAndResolution(t *testing.T) {
 		t.Fatalf("忽略处理失败: %+v err=%v", resIgnore, err)
 	}
 }
+
+func TestCloseSubscribersAndCancelAndWait(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "close_sub.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("打开数据库失败: %v", err)
+	}
+	defer st.Close()
+
+	mgr := NewManager(st)
+	ch, _ := mgr.Subscribe()
+	// 读取初始快照
+	<-ch
+
+	mgr.CloseSubscribers()
+	select {
+	case _, ok := <-ch:
+		if ok {
+			t.Fatal("期望订阅通道在 CloseSubscribers 后被关闭")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("等待订阅通道关闭超时")
+	}
+
+	if !mgr.CancelAndWait(time.Second) {
+		t.Fatal("空闲状态下 CancelAndWait 应直接返回 true")
+	}
+}

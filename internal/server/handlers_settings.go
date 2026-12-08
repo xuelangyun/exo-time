@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
+	"time"
 
 	"video-stats/internal/media"
 	"video-stats/internal/model"
@@ -74,4 +75,30 @@ func (s *Server) handleTestFFprobe(w http.ResponseWriter, r *http.Request) {
 		Version:      versionLine,
 		Message:      fmt.Sprintf("ffprobe 可用：%s", resolved),
 	})
+}
+
+// handleSystemShutdown 接收页面安全退出请求，先返回确认响应再异步触发进程优雅停机
+func (s *Server) handleSystemShutdown(w http.ResponseWriter, r *http.Request) {
+	s.shutdownMu.RLock()
+	fn := s.onShutdown
+	s.shutdownMu.RUnlock()
+
+	if fn == nil {
+		writeError(w, http.StatusNotImplemented, "当前运行模式不支持页面远程关闭")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, model.ActionResult{
+		Affected: 1,
+		Message:  "正在安全保存数据并退出服务",
+	})
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+
+	go func() {
+		// 留出短暂缓冲确保 HTTP 响应已完整送达浏览器
+		time.Sleep(120 * time.Millisecond)
+		s.shutdownOnce.Do(fn)
+	}()
 }

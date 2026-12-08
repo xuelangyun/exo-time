@@ -35,6 +35,14 @@ func main() {
 		log.Fatalf("初始化 HTTP 服务失败: %v", err)
 	}
 
+	shutdownCh := make(chan struct{}, 1)
+	srv.SetShutdownHandler(func() {
+		select {
+		case shutdownCh <- struct{}{}:
+		default:
+		}
+	})
+
 	httpServer := &http.Server{
 		Addr:              *addr,
 		Handler:           srv.Handler(),
@@ -59,13 +67,20 @@ func main() {
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	<-stop
+	select {
+	case <-stop:
+	case <-shutdownCh:
+	}
 
-	log.Println("正在关闭服务...")
-	mgr.Cancel()
+	log.Println("正在安全关闭服务并等待数据落盘...")
+	mgr.CancelAndWait(5 * time.Second)
+	mgr.CloseSubscribers()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = httpServer.Shutdown(ctx)
+	_ = st.Close()
+	log.Println("服务已安全退出")
 }
 
 // openSystemBrowser 使用系统默认浏览器打开指定地址

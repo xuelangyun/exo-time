@@ -43,6 +43,9 @@
           <span class="theme-label-dark">深色</span>
           <span class="theme-label-light">浅色</span>
         </button>
+        <button type="button" class="btn btn-danger-outline btn-compact" id="btnSafeExit">
+          安全退出
+        </button>
       </div>
     </div>
   </header>
@@ -181,7 +184,7 @@
           <span class="kpi-sub" id="kpiVideoSizeSub">纯视频 0 B</span>
         </article>
         <article class="kpi-card">
-          <span class="kpi-label">覆盖归一化场景</span>
+          <span class="kpi-label">任务</span>
           <strong class="kpi-value" id="kpiSceneCount">0</strong>
           <span class="kpi-sub" id="kpiCategoryCountSub">已归类 0 类</span>
         </article>
@@ -234,7 +237,7 @@
         <div class="card-header summary-header">
           <h2 id="summary-heading">多维汇总与日志</h2>
           <div class="tablist" role="tablist" aria-label="统计维度切换" id="summaryTablist">
-            <button type="button" role="tab" id="tab-scene" aria-selected="true" data-panel="panel-scene">归一化场景</button>
+            <button type="button" role="tab" id="tab-scene" aria-selected="true" data-panel="panel-scene">任务</button>
             <button type="button" role="tab" id="tab-category" aria-selected="false" data-panel="panel-category">场景分类</button>
             <button type="button" role="tab" id="tab-task" aria-selected="false" data-panel="panel-task">原始任务</button>
             <button type="button" role="tab" id="tab-person" aria-selected="false" data-panel="panel-person">采集人员</button>
@@ -246,12 +249,12 @@
 
         <div id="panel-scene" role="tabpanel" aria-labelledby="tab-scene" tabindex="0">
           <div class="panel-inner">
-            <div class="table-wrapper summary-table-wrap" tabindex="0" role="region" aria-label="按归一化场景汇总表">
+            <div class="table-wrapper summary-table-wrap" tabindex="0" role="region" aria-label="按任务汇总表">
               <table class="data-table">
-                <caption class="sr-only">按归一化场景汇总统计</caption>
+                <caption class="sr-only">按任务汇总统计</caption>
                 <thead>
                   <tr>
-                    <th scope="col">归一化场景</th>
+                    <th scope="col">任务</th>
                     <th scope="col">归属分类</th>
                     <th scope="col" class="num">次数</th>
                     <th scope="col" class="num">有/无奥比</th>
@@ -421,7 +424,7 @@
                   <button type="button" aria-description="Sortable" data-sort-col="category">分类</button>
                 </th>
                 <th scope="col" data-sort="scene_name">
-                  <button type="button" aria-description="Sortable" data-sort-col="scene_name">归一化场景</button>
+                  <button type="button" aria-description="Sortable" data-sort-col="scene_name">任务</button>
                 </th>
                 <th scope="col">原始任务名</th>
                 <th scope="col" data-sort="person_name">
@@ -641,6 +644,32 @@
       <button type="button" class="btn btn-ghost btn-compact" id="btnCloseDuplicateFooter" autofocus>关闭</button>
     </div>
   </dialog>
+
+  <!-- 7. 安全退出确认模态框 -->
+  <dialog id="exitConfirmDialog" closedby="any" aria-labelledby="exitDialogTitle">
+    <form method="dialog">
+      <div class="dialog-header">
+        <h1 id="exitDialogTitle">确认安全退出系统？</h1>
+        <button type="submit" value="cancel" class="btn-icon" aria-label="关闭窗口">✕</button>
+      </div>
+      <div class="dialog-body">
+        <p id="exitDialogDesc">将等待数据库事务安全落盘后关闭本地服务进程，此操作不会删除任何统计数据。</p>
+      </div>
+      <div class="dialog-footer">
+        <button type="submit" value="cancel" class="btn btn-secondary btn-compact" autofocus>取消</button>
+        <button type="submit" value="confirm" class="btn btn-danger btn-compact">确认安全退出</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 已安全退出遮罩提示层 -->
+  <div id="shutdownOverlay" class="shutdown-overlay" role="status" aria-live="assertive" hidden>
+    <div class="shutdown-card">
+      <h1>服务已安全退出</h1>
+      <p>所有扫描任务与 SQLite 数据库事务已安全落盘并关闭连接，您可以放心关闭此浏览器标签页。</p>
+      <button type="button" class="btn btn-primary btn-compact" id="btnCloseTab">尝试关闭标签页</button>
+    </div>
+  </div>
 
   <!-- 全局轻提示 -->
   <div id="toastBanner" class="toast" role="status" aria-live="polite" hidden></div>
