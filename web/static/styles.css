@@ -695,6 +695,39 @@ select {
   text-overflow: ellipsis;
 }
 
+.kpi-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem;
+}
+
+.kpi-meta {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.kpi-split {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.55rem;
+  white-space: normal;
+  overflow: visible;
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-tag-orbbec {
+  color: var(--orbbec);
+  font-weight: 550;
+}
+
+.kpi-tag-non-orbbec {
+  color: var(--non-orbbec);
+  font-weight: 550;
+}
+
 /* ==================== 3 列一体可视化图表行 ==================== */
 .charts-strip {
   display: grid;
@@ -719,6 +752,71 @@ select {
 
 .svg-chart-box svg {
   display: block;
+}
+
+.trend-header-main {
+  min-inline-size: 0;
+  flex: 1;
+}
+
+#dateTrendSummary {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-inline-size: 100%;
+}
+
+.date-chart-shell {
+  display: flex;
+  align-items: stretch;
+  inline-size: 100%;
+  block-size: 188px;
+  gap: 0.25rem;
+}
+
+.date-chart-yaxis {
+  flex: 0 0 46px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 18px 4px 28px 0;
+  text-align: right;
+  font-size: 10px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  border-inline-end: 1px solid var(--border);
+  user-select: none;
+}
+
+.date-chart-scroll {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-gutter: stable;
+  overscroll-behavior-x: contain;
+}
+
+.date-chart-scroll svg {
+  display: block;
+}
+
+.trend-bar-group {
+  cursor: pointer;
+}
+
+.trend-bar-group:hover .trend-bar-rect,
+.trend-bar-group:focus-visible .trend-bar-rect {
+  filter: brightness(1.15);
+}
+
+.trend-bar-group:focus-visible {
+  outline: none;
+}
+
+.trend-bar-group:focus-visible .trend-bar-rect {
+  stroke: var(--text);
+  stroke-width: 1.5;
 }
 
 .chart-empty {

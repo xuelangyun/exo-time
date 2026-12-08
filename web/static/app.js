@@ -3,6 +3,7 @@
 
   const state = {
     chartMetric: "duration", // duration | size
+    dateTrendGrain: "day", // day | week | month
     globalFilter: {
       device_type: "all",
       category: "",
@@ -682,8 +683,18 @@
       `有奥比 ${ov.orbbec_count || 0} · 无奥比 ${ov.non_orbbec_count || 0}`;
     document.getElementById("kpiTotalDuration").textContent = formatHours(ov.total_duration_sec);
     document.getElementById("kpiDurationDetail").textContent = formatDuration(ov.total_duration_sec);
+    const orbbecDurEl = document.getElementById("kpiOrbbecDurItem");
+    orbbecDurEl.textContent = `有奥比 ${formatHours(ov.orbbec_duration)}`;
+    orbbecDurEl.title = formatDuration(ov.orbbec_duration);
+    const nonOrbbecDurEl = document.getElementById("kpiNonOrbbecDurItem");
+    nonOrbbecDurEl.textContent = `无奥比 ${formatHours(ov.non_orbbec_duration)}`;
+    nonOrbbecDurEl.title = formatDuration(ov.non_orbbec_duration);
+
     document.getElementById("kpiTotalSize").textContent = formatBytes(ov.total_size_bytes);
     document.getElementById("kpiVideoSizeSub").textContent = `纯视频 ${formatBytes(ov.total_video_size_bytes)}`;
+    document.getElementById("kpiOrbbecSizeItem").textContent = `有奥比 ${formatBytes(ov.orbbec_size_bytes)}`;
+    document.getElementById("kpiNonOrbbecSizeItem").textContent = `无奥比 ${formatBytes(ov.non_orbbec_size_bytes)}`;
+
     document.getElementById("kpiSceneCount").textContent = String(ov.scene_count || 0);
     document.getElementById("kpiCategoryCountSub").textContent = `已归类 ${categories.length} 类`;
 
@@ -898,10 +909,137 @@
     container.appendChild(svg);
   }
 
+  function formatShortHours(sec) {
+    const val = Number(sec) || 0;
+    if (val <= 0) return "0";
+    if (val >= 3600) {
+      const h = val / 3600;
+      return `${h >= 100 ? Math.round(h) : Number(h.toFixed(1))}h`;
+    }
+    if (val >= 60) return `${Math.round(val / 60)}m`;
+    return `${Math.round(val)}s`;
+  }
+
+  function parseYMDDate(ymd) {
+    if (!/^\d{8}$/.test(ymd || "")) return null;
+    const year = Number(ymd.slice(0, 4));
+    const month = Number(ymd.slice(4, 6));
+    const day = Number(ymd.slice(6, 8));
+    return { year, month, day, dateObj: new Date(year, month - 1, day) };
+  }
+
+  function formatISODateFromObj(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  function aggregateDateTrend(items, grain) {
+    if (grain === "day") {
+      let lastYear = "";
+      return items.map((it) => {
+        const parsed = parseYMDDate(it.work_date);
+        let label = it.work_date;
+        let iso = "";
+        if (parsed) {
+          const yy = it.work_date.slice(2, 4);
+          const mmdd = `${it.work_date.slice(4, 6)}-${it.work_date.slice(6, 8)}`;
+          label = lastYear && lastYear !== yy ? `${yy}/${mmdd}` : mmdd;
+          lastYear = yy;
+          iso = `${it.work_date.slice(0, 4)}-${mmdd}`;
+        }
+        return {
+          key: it.work_date,
+          label,
+          displayTitle: formatDateDisplay(it.work_date),
+          dateFrom: iso,
+          dateTo: iso,
+          session_count: it.session_count || 0,
+          orbbec_count: it.orbbec_count || 0,
+          non_orbbec_count: it.non_orbbec_count || 0,
+          total_duration_sec: it.total_duration_sec || 0,
+          total_size_bytes: it.total_size_bytes || 0,
+        };
+      });
+    }
+
+    const bucketMap = new Map();
+    items.forEach((it) => {
+      const parsed = parseYMDDate(it.work_date);
+      let key = it.work_date;
+      let label = it.work_date;
+      let displayTitle = it.work_date;
+      let dateFrom = "";
+      let dateTo = "";
+
+      if (parsed) {
+        if (grain === "week") {
+          const monday = new Date(parsed.dateObj);
+          const dayOfWeek = (monday.getDay() + 6) % 7;
+          monday.setDate(monday.getDate() - dayOfWeek);
+          const sunday = new Date(monday);
+          sunday.setDate(monday.getDate() + 6);
+          dateFrom = formatISODateFromObj(monday);
+          dateTo = formatISODateFromObj(sunday);
+          key = dateFrom;
+          label = `${dateFrom.slice(5)}周`;
+          displayTitle = `${dateFrom} ~ ${dateTo}`;
+        } else {
+          const yyyy = it.work_date.slice(0, 4);
+          const mm = it.work_date.slice(4, 6);
+          const lastDay = new Date(parsed.year, parsed.month, 0);
+          key = `${yyyy}-${mm}`;
+          label = `${yyyy.slice(2)}-${mm}`;
+          displayTitle = `${yyyy}-${mm}`;
+          dateFrom = `${yyyy}-${mm}-01`;
+          dateTo = formatISODateFromObj(lastDay);
+        }
+      }
+
+      let b = bucketMap.get(key);
+      if (!b) {
+        b = {
+          key,
+          label,
+          displayTitle,
+          dateFrom,
+          dateTo,
+          session_count: 0,
+          orbbec_count: 0,
+          non_orbbec_count: 0,
+          total_duration_sec: 0,
+          total_size_bytes: 0,
+        };
+        bucketMap.set(key, b);
+      }
+      b.session_count += it.session_count || 0;
+      b.orbbec_count += it.orbbec_count || 0;
+      b.non_orbbec_count += it.non_orbbec_count || 0;
+      b.total_duration_sec += it.total_duration_sec || 0;
+      b.total_size_bytes += it.total_size_bytes || 0;
+    });
+
+    return [...bucketMap.values()];
+  }
+
+  function applyDateRangeFilter(dateFrom, dateTo) {
+    if (!dateFrom || !dateTo) return;
+    state.globalFilter.date_from = dateFrom;
+    state.globalFilter.date_to = dateTo;
+    state.detailFilter.page = 1;
+    document.getElementById("globalDateFrom").value = dateFrom;
+    document.getElementById("globalDateTo").value = dateTo;
+    loadDashboardAndSessions();
+    showToast(`已筛选日期范围：${dateFrom} 至 ${dateTo}`);
+  }
+
   function renderDateTrendChart(items) {
     const container = document.getElementById("dateChartContainer");
+    const summaryEl = document.getElementById("dateTrendSummary");
     container.replaceChildren();
     if (!items.length) {
+      if (summaryEl) summaryEl.textContent = "每日时长与工作数变化";
       const empty = document.createElement("div");
       empty.className = "chart-empty";
       empty.textContent = "暂无日期趋势数据";
@@ -909,39 +1047,92 @@
       return;
     }
 
-    const maxDur = Math.max(...items.map((it) => it.total_duration_sec), 1);
-    const barGap = 10;
-    const barW = 28;
-    const leftPad = 36;
-    const rightPad = 16;
+    const grain = state.dateTrendGrain || "day";
+    const buckets = aggregateDateTrend(items, grain);
+    const grainUnit = grain === "week" ? "周" : grain === "month" ? "月" : "天";
+    const defaultSummary = `共 ${buckets.length} ${grainUnit} · 滚轮左右滑动，点击柱条筛选`;
+    if (summaryEl) summaryEl.textContent = defaultSummary;
+
+    const maxDur = Math.max(...buckets.map((b) => b.total_duration_sec), 1);
+    const barW = grain === "month" ? 40 : grain === "week" ? 36 : 28;
+    const barGap = grain === "month" ? 14 : grain === "week" ? 12 : 10;
+    const leftPad = 10;
+    const rightPad = 12;
     const topPad = 20;
-    const plotH = 112;
-    const width = Math.max(460, leftPad + rightPad + items.length * (barW + barGap));
-    const height = topPad + plotH + 34;
+    const plotH = 126;
+    const bottomPad = 30;
+    const plotWidth = Math.max(360, leftPad + rightPad + buckets.length * (barW + barGap));
+    const height = topPad + plotH + bottomPad;
+
+    const shell = document.createElement("div");
+    shell.className = "date-chart-shell";
+
+    // 左侧固定 Y 轴刻度（横向滚动时保持可见）
+    const yAxis = document.createElement("div");
+    yAxis.className = "date-chart-yaxis";
+    yAxis.setAttribute("aria-hidden", "true");
+    [formatShortHours(maxDur), formatShortHours(maxDur / 2), "0"].forEach((lbl) => {
+      const span = document.createElement("span");
+      span.textContent = lbl;
+      yAxis.appendChild(span);
+    });
+
+    const scrollBox = document.createElement("div");
+    scrollBox.className = "date-chart-scroll";
 
     const svg = createSVGElement("svg", {
-      viewBox: `0 0 ${width} ${height}`,
-      width: "100%",
+      viewBox: `0 0 ${plotWidth} ${height}`,
+      width: plotWidth,
       height: height,
       role: "img",
       "aria-label": "按日期采集时长趋势柱状图",
     });
+    svg.style.width = `${plotWidth}px`;
+    svg.style.minWidth = `${plotWidth}px`;
+    svg.style.height = `${height}px`;
 
-    const axis = createSVGElement("line", {
-      x1: leftPad,
-      y1: topPad + plotH,
-      x2: width - rightPad,
-      y2: topPad + plotH,
-      stroke: "var(--border)",
+    // 水平参考线（0%、50%、100%）
+    [
+      { y: topPad, dashed: true },
+      { y: topPad + plotH / 2, dashed: true },
+      { y: topPad + plotH, dashed: false },
+    ].forEach((lineDef) => {
+      const attrs = {
+        x1: 0,
+        y1: lineDef.y,
+        x2: plotWidth,
+        y2: lineDef.y,
+        stroke: "var(--border)",
+      };
+      if (lineDef.dashed) {
+        attrs["stroke-dasharray"] = "3 3";
+        attrs.opacity = "0.65";
+      }
+      svg.appendChild(createSVGElement("line", attrs));
     });
-    svg.appendChild(axis);
 
-    items.forEach((it, i) => {
-      const x = leftPad + i * (barW + barGap) + 6;
-      const h = Math.max(4, (it.total_duration_sec / maxDur) * plotH);
+    buckets.forEach((b, i) => {
+      const x = leftPad + i * (barW + barGap);
+      const h = Math.max(4, (b.total_duration_sec / maxDur) * plotH);
       const y = topPad + plotH - h;
 
+      const group = createSVGElement("g", {
+        class: "trend-bar-group",
+        tabindex: "0",
+        role: "button",
+        "aria-label": `${b.displayTitle}，${formatDuration(b.total_duration_sec)}，${b.session_count} 次`,
+      });
+
+      const hitArea = createSVGElement("rect", {
+        x: x - barGap / 2,
+        y: topPad,
+        width: barW + barGap,
+        height: plotH + bottomPad,
+        fill: "transparent",
+      });
+
       const rect = createSVGElement("rect", {
+        class: "trend-bar-rect",
         x,
         y,
         width: barW,
@@ -949,32 +1140,67 @@
         rx: 3,
         fill: "var(--accent)",
       });
-      const tip = createSVGElement("title");
-      tip.textContent = `${formatDateDisplay(it.work_date)}：${it.session_count} 次，${formatDuration(it.total_duration_sec)}，${formatBytes(it.total_size_bytes)}`;
-      rect.appendChild(tip);
 
-      const cntTxt = createSVGElement("text", {
+      const detailText = `${b.displayTitle} · ${formatDuration(b.total_duration_sec)} · ${b.session_count}次（奥比 ${b.orbbec_count} / 无奥比 ${b.non_orbbec_count}）· ${formatBytes(b.total_size_bytes)}`;
+      const tip = createSVGElement("title");
+      tip.textContent = detailText;
+
+      const valTxt = createSVGElement("text", {
         x: x + barW / 2,
         y: y - 5,
         "text-anchor": "middle",
         fill: "var(--text-muted)",
         "font-size": "10",
       });
-      cntTxt.textContent = `${it.session_count}次`;
+      valTxt.textContent = formatShortHours(b.total_duration_sec);
 
       const dateTxt = createSVGElement("text", {
         x: x + barW / 2,
-        y: topPad + plotH + 16,
+        y: topPad + plotH + 17,
         "text-anchor": "middle",
         fill: "var(--text-muted)",
         "font-size": "10",
       });
-      dateTxt.textContent = it.work_date.length === 8 ? `${it.work_date.slice(4, 6)}-${it.work_date.slice(6, 8)}` : it.work_date;
+      dateTxt.textContent = b.label;
 
-      svg.append(rect, cntTxt, dateTxt);
+      const showHover = () => {
+        if (summaryEl) summaryEl.textContent = detailText;
+      };
+      const restoreSummary = () => {
+        if (summaryEl) summaryEl.textContent = defaultSummary;
+      };
+      group.addEventListener("mouseenter", showHover);
+      group.addEventListener("focus", showHover);
+      group.addEventListener("mouseleave", restoreSummary);
+      group.addEventListener("blur", restoreSummary);
+      group.addEventListener("click", () => applyDateRangeFilter(b.dateFrom, b.dateTo));
+      group.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          applyDateRangeFilter(b.dateFrom, b.dateTo);
+        }
+      });
+
+      group.append(tip, hitArea, rect, valTxt, dateTxt);
+      svg.appendChild(group);
     });
 
-    container.appendChild(svg);
+    scrollBox.addEventListener("wheel", (e) => {
+      if (scrollBox.scrollWidth <= scrollBox.clientWidth) return;
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        scrollBox.scrollLeft += e.deltaY;
+      }
+    }, { passive: false });
+
+    scrollBox.appendChild(svg);
+    shell.append(yAxis, scrollBox);
+    container.appendChild(shell);
+
+    // 多天数据时默认滚动到最新日期所在右侧视口
+    requestAnimationFrame(() => {
+      scrollBox.scrollLeft = scrollBox.scrollWidth;
+    });
   }
 
   // ==================== 多维汇总 Tab 与表格（遵循 Modern Web Guidance tabs） ====================
@@ -1913,6 +2139,20 @@
       document.getElementById("btnChartSize").classList.add("active");
       document.getElementById("btnChartDuration").classList.remove("active");
       if (state.dashboardData) renderSceneBarChart(state.dashboardData.by_scene || []);
+    });
+
+    const trendGrainButtons = [
+      document.getElementById("btnTrendDay"),
+      document.getElementById("btnTrendWeek"),
+      document.getElementById("btnTrendMonth"),
+    ];
+    trendGrainButtons.forEach((btn) => {
+      if (!btn) return;
+      btn.addEventListener("click", () => {
+        state.dateTrendGrain = btn.dataset.grain || "day";
+        trendGrainButtons.forEach((b) => b && b.classList.toggle("active", b === btn));
+        if (state.dashboardData) renderDateTrendChart(state.dashboardData.by_date || []);
+      });
     });
 
     document.getElementById("globalDeviceFilter").addEventListener("change", (e) => {

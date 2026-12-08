@@ -174,14 +174,26 @@
           <span class="kpi-sub" id="kpiDeviceSplit">有奥比 0 · 无奥比 0</span>
         </article>
         <article class="kpi-card">
-          <span class="kpi-label">基准视频总时长</span>
+          <div class="kpi-head">
+            <span class="kpi-label">视频总时长</span>
+            <span class="kpi-meta" id="kpiDurationDetail">0s</span>
+          </div>
           <strong class="kpi-value" id="kpiTotalDuration">0 小时</strong>
-          <span class="kpi-sub" id="kpiDurationDetail">0s</span>
+          <div class="kpi-sub kpi-split" id="kpiDurationSplit">
+            <span class="kpi-tag-orbbec" id="kpiOrbbecDurItem">有奥比 0 分钟</span>
+            <span class="kpi-tag-non-orbbec" id="kpiNonOrbbecDurItem">无奥比 0 分钟</span>
+          </div>
         </article>
         <article class="kpi-card">
-          <span class="kpi-label">数据累计总大小</span>
+          <div class="kpi-head">
+            <span class="kpi-label">数据累计总大小</span>
+            <span class="kpi-meta" id="kpiVideoSizeSub">纯视频 0 B</span>
+          </div>
           <strong class="kpi-value" id="kpiTotalSize">0 B</strong>
-          <span class="kpi-sub" id="kpiVideoSizeSub">纯视频 0 B</span>
+          <div class="kpi-sub kpi-split" id="kpiSizeSplit">
+            <span class="kpi-tag-orbbec" id="kpiOrbbecSizeItem">有奥比 0 B</span>
+            <span class="kpi-tag-non-orbbec" id="kpiNonOrbbecSizeItem">无奥比 0 B</span>
+          </div>
         </article>
         <article class="kpi-card">
           <span class="kpi-label">任务</span>
@@ -223,9 +235,14 @@
 
         <article class="card compact-card chart-card chart-trend">
           <div class="card-header">
-            <div>
+            <div class="trend-header-main">
               <h2>日期采集趋势</h2>
-              <p class="card-desc">每日时长与工作数变化</p>
+              <p class="card-desc" id="dateTrendSummary">每日时长与工作数变化</p>
+            </div>
+            <div class="segmented" role="group" aria-label="趋势时间粒度切换">
+              <button type="button" class="seg-btn active" data-grain="day" id="btnTrendDay">按日</button>
+              <button type="button" class="seg-btn" data-grain="week" id="btnTrendWeek">按周</button>
+              <button type="button" class="seg-btn" data-grain="month" id="btnTrendMonth">按月</button>
             </div>
           </div>
           <div id="dateChartContainer" class="svg-chart-box"></div>
