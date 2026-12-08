@@ -3,6 +3,8 @@ package model
 // SessionRecord 表示单次有效采集工作的统计记录
 type SessionRecord struct {
 	ID                 int64   `json:"id"`                    // 主键ID
+	RelDirPath         string  `json:"rel_dir_path"`          // 跨平台规范化相对工作目录路径（全局唯一键，统一使用 / 分隔）
+	RelBaseVideoPath   string  `json:"rel_base_video_path"`   // 基准视频相对工作目录的路径（统一使用 / 分隔）
 	WorkDate           string  `json:"work_date"`             // 采集日期（如 20261113）
 	RawTaskName        string  `json:"raw_task_name"`         // 原始任务目录名称
 	SceneName          string  `json:"scene_name"`            // 归一化后的场景名称
@@ -18,34 +20,50 @@ type SessionRecord struct {
 	BaseVideoSizeBytes int64   `json:"base_video_size_bytes"` // 基准视频自身大小（字节）
 	FileCount          int     `json:"file_count"`            // 全部文件数量
 	VideoCount         int     `json:"video_count"`           // 视频文件数量
-	BaseVideoPath      string  `json:"base_video_path"`       // 时长基准视频文件路径
-	DirPath            string  `json:"dir_path"`              // 工作目录完整路径
+	SourceOS           string  `json:"source_os"`             // 数据来源系统环境：windows/linux/both
+	WinDirPath         string  `json:"win_dir_path"`          // Windows 端工作目录完整路径
+	WinBaseVideoPath   string  `json:"win_base_video_path"`   // Windows 端基准视频完整路径
+	LinuxDirPath       string  `json:"linux_dir_path"`        // Linux 端工作目录完整路径
+	LinuxBaseVideoPath string  `json:"linux_base_video_path"` // Linux 端基准视频完整路径
+	BaseVideoPath      string  `json:"base_video_path"`       // 当前运行环境优先映射的基准视频路径（兼容展示字段）
+	DirPath            string  `json:"dir_path"`              // 当前运行环境优先映射的工作目录路径（兼容展示字段）
 	ScannedAt          string  `json:"scanned_at"`            // 首次扫描时间（RFC3339）
 	UpdatedAt          string  `json:"updated_at"`            // 最近更新时间（RFC3339）
 }
 
 // ScanLog 表示一次磁盘路径扫描任务的历史记录
 type ScanLog struct {
-	ID           int64  `json:"id"`            // 扫描记录ID
-	ScanPath     string `json:"scan_path"`     // 扫描根路径
-	Category     string `json:"category"`      // 本次扫描指定的默认场景分类
-	ForceUpdate  bool   `json:"force_update"`  // 是否强制更新已存在记录
-	Status       string `json:"status"`        // 状态：running/completed/cancelled/failed
-	TotalFound   int    `json:"total_found"`   // 发现的有效工作目录总数
-	AddedCount   int    `json:"added_count"`   // 新增入库数量
-	SkippedCount int    `json:"skipped_count"` // 重复跳过数量
-	UpdatedCount int    `json:"updated_count"` // 强制更新数量
-	FailedCount  int    `json:"failed_count"`  // 失败数量
-	ErrorDetails string `json:"error_details"` // 异常明细JSON字符串
-	StartedAt    string `json:"started_at"`    // 开始时间
-	FinishedAt   string `json:"finished_at"`   // 结束时间
+	ID               int64  `json:"id"`                // 扫描记录ID
+	ScanOS           string `json:"scan_os"`           // 执行本次扫描的操作系统环境
+	ScanPath         string `json:"scan_path"`         // 扫描根路径
+	Category         string `json:"category"`          // 本次扫描指定的默认场景分类
+	ForceUpdate      bool   `json:"force_update"`      // 是否强制更新已存在记录
+	Status           string `json:"status"`            // 状态：running/completed/cancelled/failed
+	TotalFound       int    `json:"total_found"`       // 发现的有效工作目录总数
+	AddedCount       int    `json:"added_count"`       // 新增入库数量
+	SkippedCount     int    `json:"skipped_count"`     // 重复跳过数量
+	DuplicateCount   int    `json:"duplicate_count"`   // 命中相对路径重复的记录数量
+	UpdatedCount     int    `json:"updated_count"`     // 强制更新数量
+	FailedCount      int    `json:"failed_count"`      // 失败数量
+	ErrorDetails     string `json:"error_details"`     // 异常明细JSON字符串
+	DuplicateDetails string `json:"duplicate_details"` // 重复记录对比及待处理明细JSON字符串
+	StartedAt        string `json:"started_at"`        // 开始时间
+	FinishedAt       string `json:"finished_at"`       // 结束时间
 }
 
-// SessionKey 表示单次工作记录的业务去重唯一键
-type SessionKey struct {
-	WorkDate    string `json:"work_date"`     // 采集日期
-	RawTaskName string `json:"raw_task_name"` // 原始任务名
-	SessionName string `json:"session_name"`  // 工作目录名
+// ExistingSessionBrief 表示扫描前内存去重使用的已有记录摘要
+type ExistingSessionBrief struct {
+	ID                 int64   `json:"id"`                    // 已有记录主键ID
+	RelDirPath         string  `json:"rel_dir_path"`          // 规范化相对路径
+	SourceOS           string  `json:"source_os"`             // 已有来源环境
+	WinDirPath         string  `json:"win_dir_path"`          // Windows 端目录路径
+	WinBaseVideoPath   string  `json:"win_base_video_path"`   // Windows 端基准视频路径
+	LinuxDirPath       string  `json:"linux_dir_path"`        // Linux 端目录路径
+	LinuxBaseVideoPath string  `json:"linux_base_video_path"` // Linux 端基准视频路径
+	DurationSec        float64 `json:"duration_sec"`          // 已有视频时长（秒）
+	TotalSizeBytes     int64   `json:"total_size_bytes"`      // 已有累计总大小（字节）
+	Category           string  `json:"category"`              // 已有场景分类
+	HasOrbbec          bool    `json:"has_orbbec"`            // 已有是否奥比设备
 }
 
 // BatchUpsertResult 表示批量写入/更新工作记录的统计结果
@@ -74,6 +92,7 @@ type ScanProgress struct {
 	TotalFound     int    `json:"total_found"`      // 已发现有效工作数
 	AddedCount     int    `json:"added_count"`      // 新增数
 	SkippedCount   int    `json:"skipped_count"`    // 跳过数
+	DuplicateCount int    `json:"duplicate_count"`  // 命中重复记录数
 	UpdatedCount   int    `json:"updated_count"`    // 更新数
 	FailedCount    int    `json:"failed_count"`     // 失败数
 	ElapsedMs      int64  `json:"elapsed_ms"`       // 已耗时（毫秒）
@@ -86,6 +105,79 @@ type ScanProgress struct {
 type ScanErrorItem struct {
 	Path   string `json:"path"`   // 异常目录路径
 	Reason string `json:"reason"` // 失败原因
+}
+
+// ScanDuplicateItem 表示扫描过程中检测到的单条相对路径重复记录详情
+type ScanDuplicateItem struct {
+	RelDirPath             string  `json:"rel_dir_path"`              // 规范化相对路径
+	ExistingID             int64   `json:"existing_id"`               // 数据库中已有记录ID
+	ExistingSourceOS       string  `json:"existing_source_os"`        // 已有记录来源环境
+	ExistingWinDirPath     string  `json:"existing_win_dir_path"`     // 已有记录 Windows 路径
+	ExistingLinuxDirPath   string  `json:"existing_linux_dir_path"`   // 已有记录 Linux 路径
+	ExistingDurationSec    float64 `json:"existing_duration_sec"`     // 已有记录时长（秒）
+	ExistingTotalSizeBytes int64   `json:"existing_total_size_bytes"` // 已有记录累计大小（字节）
+	NewScanOS              string  `json:"new_scan_os"`               // 本次扫描所在环境
+	NewDirPath             string  `json:"new_dir_path"`              // 本次扫描发现的工作目录路径
+	NewBaseVideoPath       string  `json:"new_base_video_path"`       // 本次扫描发现的基准视频路径
+	NewHasOrbbec           bool    `json:"new_has_orbbec"`            // 本次扫描判定是否有奥比设备
+	NewCategory            string  `json:"new_category"`              // 本次扫描指定的分类
+	Resolution             string  `json:"resolution"`                // 处理状态：pending/ignored/path_merged/overwritten
+}
+
+// ResolveDuplicatesRequest 表示批量处理扫描重复记录的请求参数
+type ResolveDuplicatesRequest struct {
+	ScanID      int64    `json:"scan_id"`       // 扫描日志ID
+	RelDirPaths []string `json:"rel_dir_paths"` // 需要处理的相对路径列表
+	Action      string   `json:"action"`        // 处理动作：ignore/merge_path/overwrite
+}
+
+// ResolveDuplicatesResponse 表示处理扫描重复记录后的结果响应
+type ResolveDuplicatesResponse struct {
+	Processed   int                 `json:"processed"`    // 成功处理数量
+	FailedCount int                 `json:"failed_count"` // 处理失败数量
+	Errors      []ScanErrorItem     `json:"errors"`       // 失败明细列表
+	Items       []ScanDuplicateItem `json:"items"`        // 更新后的完整重复列表
+	Message     string              `json:"message"`      // 结果提示信息
+}
+
+// EnvSetting 表示按操作系统区分的环境配置项
+type EnvSetting struct {
+	OSType      string `json:"os_type"`      // 操作系统类型：windows/linux/darwin
+	FFprobePath string `json:"ffprobe_path"` // 该环境下的 ffprobe 可执行文件路径
+	UpdatedAt   string `json:"updated_at"`   // 最近更新时间（RFC3339）
+}
+
+// EnvSettingsResponse 表示获取全部环境配置及当前运行环境的响应
+type EnvSettingsResponse struct {
+	CurrentOS string       `json:"current_os"` // 当前服务端运行操作系统
+	Settings  []EnvSetting `json:"settings"`   // 各环境配置列表
+}
+
+// SaveEnvSettingsRequest 表示保存分环境配置的请求参数
+type SaveEnvSettingsRequest struct {
+	Settings []EnvSetting `json:"settings"` // 待保存的环境配置列表
+}
+
+// FFprobeTestRequest 表示测试当前环境 ffprobe 路径的请求参数
+type FFprobeTestRequest struct {
+	FFprobePath string `json:"ffprobe_path"` // 待测试的 ffprobe 路径（留空则测试系统 PATH）
+}
+
+// FFprobeTestResponse 表示 ffprobe 路径测试结果响应
+type FFprobeTestResponse struct {
+	OK           bool   `json:"ok"`            // 是否检测可用
+	CurrentOS    string `json:"current_os"`    // 当前服务端运行环境
+	ResolvedPath string `json:"resolved_path"` // 实际解析到的可执行文件路径
+	Version      string `json:"version"`       // 输出的版本首行信息
+	Message      string `json:"message"`       // 测试结果描述
+}
+
+// TableColumnComment 表示写入 SQLite 字段注释元数据表的单列定义
+type TableColumnComment struct {
+	TableName     string // 表名
+	ColumnName    string // 字段名
+	DataType      string // 数据类型
+	ColumnComment string // 中文注释说明
 }
 
 // SessionFilter 表示明细列表和CSV导出的查询条件

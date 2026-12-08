@@ -78,14 +78,19 @@ func (p *prefetchedReadSeeker) Seek(offset int64, whence int) (int64, error) {
 	return next, nil
 }
 
-// ParseMP4Duration 解析 MP4 文件时长（秒），优先纯 Go 解析 moov/mvhd/mvex/sidx，失败时回退到 ffprobe
+// ParseMP4Duration 解析 MP4 文件时长（秒），优先纯 Go 解析 moov/mvhd/mvex/sidx，失败时回退到系统 PATH 的 ffprobe
 func ParseMP4Duration(filePath string) (float64, error) {
+	return ParseMP4DurationWithFFprobe(filePath, "")
+}
+
+// ParseMP4DurationWithFFprobe 解析 MP4 文件时长（秒），失败时回退到指定路径的 ffprobe
+func ParseMP4DurationWithFFprobe(filePath, ffprobePath string) (float64, error) {
 	dur, err := parseMP4DurationPureGo(filePath)
 	if err == nil && dur > 0 {
 		return dur, nil
 	}
 
-	probeDur, probeErr := ProbeDurationWithFFprobe(filePath)
+	probeDur, probeErr := ProbeDurationWithFFprobePath(filePath, ffprobePath)
 	if probeErr == nil && probeDur > 0 {
 		return probeDur, nil
 	}

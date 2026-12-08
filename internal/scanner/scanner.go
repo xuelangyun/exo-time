@@ -38,12 +38,13 @@ type Manager struct {
 
 // sessionJob 表示待解析与统计文件大小的单个有效工作任务
 type sessionJob struct {
-	dirPath       string        // 工作目录完整路径
-	hasOrbbec     bool          // 是否为奥比设备
-	baseVideoPath string        // 时长基准视频路径
-	meta          PathMeta      // 已解析的路径业务元数据
-	entries       []os.DirEntry // 已读取的工作目录直接子项（避免重复 ReadDir）
-	egoEntries    []os.DirEntry // 已读取的 ego 子目录直接子项（若存在）
+	dirPath          string        // 工作目录完整路径
+	hasOrbbec        bool          // 是否为奥比设备
+	baseVideoPath    string        // 时长基准视频路径
+	relBaseVideoPath string        // 基准视频相对工作目录路径
+	meta             PathMeta      // 已解析的路径业务元数据
+	entries          []os.DirEntry // 已读取的工作目录直接子项（避免重复 ReadDir）
+	egoEntries       []os.DirEntry // 已读取的 ego 子目录直接子项（若存在）
 }
 
 // sessionWorkerResult 表示工作协程的处理产出（记录或异常）
@@ -177,7 +178,8 @@ func (m *Manager) StartScan(req model.ScanRequest) (int64, error) {
 	}
 
 	startedAt := time.Now().Format(time.RFC3339)
-	scanID, err := m.store.CreateScanLog(joinedPaths, category, req.ForceUpdate, startedAt)
+	scanOS := store.NormalizeOS(runtime.GOOS)
+	scanID, err := m.store.CreateScanLog(scanOS, joinedPaths, category, req.ForceUpdate, startedAt)
 	if err != nil {
 		m.mu.Unlock()
 		return 0, fmt.Errorf("记录扫描日志失败: %w", err)
@@ -214,6 +216,9 @@ func (m *Manager) runScan(
 	startedAt string,
 ) {
 	scanStart := time.Now()
+	scanOS := store.NormalizeOS(runtime.GOOS)
+	ffprobePath, _ := m.store.GetFFprobePath(runtime.GOOS)
+
 	var errItems []model.ScanErrorItem
 	var errMu sync.Mutex
 	appendErr := func(item model.ScanErrorItem) {
@@ -222,20 +227,22 @@ func (m *Manager) runScan(
 		errMu.Unlock()
 	}
 
-	// 非强制更新时预加载全量业务唯一键，实现 O(1) 内存跳过
-	seenKeys := make(map[model.SessionKey]struct{}, 512)
+	// 非强制更新时预加载已有相对路径摘要，用于 O(1) 重复判定并生成对比详情
+	existingByRelPath := make(map[string]model.ExistingSessionBrief, 512)
 	if !forceUpdate {
-		if existing, err := m.store.LoadExistingKeys(); err == nil {
-			for _, k := range existing {
-				seenKeys[k] = struct{}{}
+		if existing, err := m.store.LoadExistingSessions(); err == nil {
+			for _, item := range existing {
+				existingByRelPath[item.RelDirPath] = item
 			}
 		}
 	}
+	roundSeenRelPaths := make(map[string]struct{}, 512)
+	dupItems := make([]model.ScanDuplicateItem, 0)
 
 	jobsCh := make(chan sessionJob, 64)
 	resultsCh := make(chan sessionWorkerResult, 64)
 
-	// 启动并发工作协程：负责复用条目统计文件大小与纯 Go 解析 MP4 时长
+	// 启动并发工作协程：负责复用条目统计文件大小与纯 Go / ffprobe 解析 MP4 时长
 	var workerWG sync.WaitGroup
 	for i := 0; i < scanWorkerCount; i++ {
 		workerWG.Add(1)
@@ -254,7 +261,7 @@ func (m *Manager) runScan(
 					continue
 				}
 
-				durationSec, durErr := media.ParseMP4Duration(job.baseVideoPath)
+				durationSec, durErr := media.ParseMP4DurationWithFFprobe(job.baseVideoPath, ffprobePath)
 				if durErr != nil {
 					reason := fmt.Sprintf("解析视频时长失败: %v", durErr)
 					resultsCh <- sessionWorkerResult{
@@ -263,27 +270,37 @@ func (m *Manager) runScan(
 					continue
 				}
 
-				resultsCh <- sessionWorkerResult{
-					record: model.SessionRecord{
-						WorkDate:           job.meta.WorkDate,
-						RawTaskName:        job.meta.RawTaskName,
-						SceneName:          job.meta.SceneName,
-						Category:           category,
-						SessionName:        job.meta.SessionName,
-						PersonName:         job.meta.PersonName,
-						HeightCm:           job.meta.HeightCm,
-						SeqNo:              job.meta.SeqNo,
-						HasOrbbec:          job.hasOrbbec,
-						DurationSec:        durationSec,
-						TotalSizeBytes:     dirStats.totalSize,
-						VideoSizeBytes:     dirStats.videoSize,
-						BaseVideoSizeBytes: dirStats.baseVideoSize,
-						FileCount:          dirStats.fileCount,
-						VideoCount:         dirStats.videoCount,
-						BaseVideoPath:      job.baseVideoPath,
-						DirPath:            job.dirPath,
-					},
+				rec := model.SessionRecord{
+					RelDirPath:         job.meta.RelDirPath,
+					RelBaseVideoPath:   job.relBaseVideoPath,
+					WorkDate:           job.meta.WorkDate,
+					RawTaskName:        job.meta.RawTaskName,
+					SceneName:          job.meta.SceneName,
+					Category:           category,
+					SessionName:        job.meta.SessionName,
+					PersonName:         job.meta.PersonName,
+					HeightCm:           job.meta.HeightCm,
+					SeqNo:              job.meta.SeqNo,
+					HasOrbbec:          job.hasOrbbec,
+					DurationSec:        durationSec,
+					TotalSizeBytes:     dirStats.totalSize,
+					VideoSizeBytes:     dirStats.videoSize,
+					BaseVideoSizeBytes: dirStats.baseVideoSize,
+					FileCount:          dirStats.fileCount,
+					VideoCount:         dirStats.videoCount,
+					SourceOS:           scanOS,
+					BaseVideoPath:      job.baseVideoPath,
+					DirPath:            job.dirPath,
 				}
+				if scanOS == "windows" {
+					rec.WinDirPath = job.dirPath
+					rec.WinBaseVideoPath = job.baseVideoPath
+				} else {
+					rec.LinuxDirPath = job.dirPath
+					rec.LinuxBaseVideoPath = job.baseVideoPath
+				}
+
+				resultsCh <- sessionWorkerResult{record: rec}
 			}
 		}()
 	}
@@ -353,29 +370,49 @@ func (m *Manager) runScan(
 				return true // 继续向下递归子目录
 			}
 
-			meta := ExtractPathMeta(dirPath)
-			key := model.SessionKey{
-				WorkDate:    meta.WorkDate,
-				RawTaskName: meta.RawTaskName,
-				SessionName: meta.SessionName,
-			}
+			meta := ExtractPathMetaWithRoot(dirPath, rootPath)
+			relBase := ComputeRelBaseVideoPath(dirPath, baseVideoPath)
 
-			if _, exists := seenKeys[key]; exists {
-				// 已在库中（非强制模式）或本轮多选重叠路径中已处理过，直接极速跳过
+			if _, seen := roundSeenRelPaths[meta.RelDirPath]; seen {
+				// 本轮多选重叠路径中已处理过，直接跳过不计为跨轮重复
 				m.recordSkippedFound(dirPath, scanStart)
 				return false
 			}
-			seenKeys[key] = struct{}{}
+			roundSeenRelPaths[meta.RelDirPath] = struct{}{}
+
+			if !forceUpdate {
+				if existing, exists := existingByRelPath[meta.RelDirPath]; exists {
+					dupItems = append(dupItems, model.ScanDuplicateItem{
+						RelDirPath:             meta.RelDirPath,
+						ExistingID:             existing.ID,
+						ExistingSourceOS:       existing.SourceOS,
+						ExistingWinDirPath:     existing.WinDirPath,
+						ExistingLinuxDirPath:   existing.LinuxDirPath,
+						ExistingDurationSec:    existing.DurationSec,
+						ExistingTotalSizeBytes: existing.TotalSizeBytes,
+						NewScanOS:              scanOS,
+						NewDirPath:             dirPath,
+						NewBaseVideoPath:       baseVideoPath,
+						NewHasOrbbec:           hasOrbbec,
+						NewCategory:            category,
+						Resolution:             "pending",
+					})
+					m.recordDuplicateSkipped(dirPath, scanStart)
+					return false
+				}
+			}
+
 			m.recordFoundOnly(dirPath, scanStart)
 
 			select {
 			case jobsCh <- sessionJob{
-				dirPath:       dirPath,
-				hasOrbbec:     hasOrbbec,
-				baseVideoPath: baseVideoPath,
-				meta:          meta,
-				entries:       entries,
-				egoEntries:    egoEntries,
+				dirPath:          dirPath,
+				hasOrbbec:        hasOrbbec,
+				baseVideoPath:    baseVideoPath,
+				relBaseVideoPath: relBase,
+				meta:             meta,
+				entries:          entries,
+				egoEntries:       egoEntries,
 			}:
 			case <-ctx.Done():
 			}
@@ -411,6 +448,7 @@ func (m *Manager) runScan(
 	errMu.Lock()
 	errJSON, _ := json.Marshal(errItems)
 	errMu.Unlock()
+	dupJSON, _ := json.Marshal(dupItems)
 
 	elapsedMs := time.Since(scanStart).Milliseconds()
 	finishedAt := time.Now().Format(time.RFC3339)
@@ -420,27 +458,30 @@ func (m *Manager) runScan(
 	m.progress.Status = finalStatus
 	m.progress.ElapsedMs = elapsedMs
 	m.progress.CurrentDir = ""
-	m.progress.Message = fmt.Sprintf("%s（发现 %d，新增 %d，跳过 %d，更新 %d，失败 %d，耗时 %.2fs）",
-		finalMessage, m.progress.TotalFound, m.progress.AddedCount,
+	m.progress.Message = fmt.Sprintf("%s（发现 %d，新增 %d，重复 %d，跳过 %d，更新 %d，失败 %d，耗时 %.2fs）",
+		finalMessage, m.progress.TotalFound, m.progress.AddedCount, m.progress.DuplicateCount,
 		m.progress.SkippedCount, m.progress.UpdatedCount, m.progress.FailedCount, float64(elapsedMs)/1000.0)
 	m.cancelFunc = nil
 	snap := m.progress
 	m.mu.Unlock()
 
 	_ = m.store.FinishScanLog(model.ScanLog{
-		ID:           scanID,
-		ScanPath:     joinedPaths,
-		Category:     category,
-		ForceUpdate:  forceUpdate,
-		Status:       finalStatus,
-		TotalFound:   snap.TotalFound,
-		AddedCount:   snap.AddedCount,
-		SkippedCount: snap.SkippedCount,
-		UpdatedCount: snap.UpdatedCount,
-		FailedCount:  snap.FailedCount,
-		ErrorDetails: string(errJSON),
-		StartedAt:    startedAt,
-		FinishedAt:   finishedAt,
+		ID:               scanID,
+		ScanOS:           scanOS,
+		ScanPath:         joinedPaths,
+		Category:         category,
+		ForceUpdate:      forceUpdate,
+		Status:           finalStatus,
+		TotalFound:       snap.TotalFound,
+		AddedCount:       snap.AddedCount,
+		SkippedCount:     snap.SkippedCount,
+		DuplicateCount:   snap.DuplicateCount,
+		UpdatedCount:     snap.UpdatedCount,
+		FailedCount:      snap.FailedCount,
+		ErrorDetails:     string(errJSON),
+		DuplicateDetails: string(dupJSON),
+		StartedAt:        startedAt,
+		FinishedAt:       finishedAt,
 	})
 
 	m.broadcastProgress(true)
@@ -583,6 +624,18 @@ func (m *Manager) recordSkippedFound(dirPath string, scanStart time.Time) {
 	m.broadcastProgress(false)
 }
 
+func (m *Manager) recordDuplicateSkipped(dirPath string, scanStart time.Time) {
+	m.mu.Lock()
+	m.progress.TotalFound++
+	m.progress.SkippedCount++
+	m.progress.DuplicateCount++
+	m.progress.CurrentDir = dirPath
+	m.progress.ElapsedMs = time.Since(scanStart).Milliseconds()
+	m.refreshRunningMessageLocked()
+	m.mu.Unlock()
+	m.broadcastProgress(false)
+}
+
 func (m *Manager) recordFoundOnly(dirPath string, scanStart time.Time) {
 	m.mu.Lock()
 	m.progress.TotalFound++
@@ -613,10 +666,157 @@ func (m *Manager) refreshRunningMessageLocked() {
 	if m.progress.TotalPaths > 1 {
 		prefix = fmt.Sprintf("扫描中 [%d/%d]", m.progress.CurrentPathIdx, m.progress.TotalPaths)
 	}
-	m.progress.Message = fmt.Sprintf("%s：发现 %d（新增 %d / 跳过 %d / 更新 %d / 失败 %d）· %.1fs",
-		prefix, m.progress.TotalFound, m.progress.AddedCount,
+	m.progress.Message = fmt.Sprintf("%s：发现 %d（新增 %d / 重复 %d / 跳过 %d / 更新 %d / 失败 %d）· %.1fs",
+		prefix, m.progress.TotalFound, m.progress.AddedCount, m.progress.DuplicateCount,
 		m.progress.SkippedCount, m.progress.UpdatedCount, m.progress.FailedCount,
 		float64(m.progress.ElapsedMs)/1000.0)
+}
+
+// ResolveDuplicates 对指定扫描记录中命中的重复路径条目执行后续处理（ignore/merge_path/overwrite）
+func (m *Manager) ResolveDuplicates(req model.ResolveDuplicatesRequest) (model.ResolveDuplicatesResponse, error) {
+	var resp model.ResolveDuplicatesResponse
+	if req.ScanID <= 0 {
+		return resp, errors.New("缺少有效的扫描记录ID")
+	}
+	if len(req.RelDirPaths) == 0 {
+		return resp, errors.New("请先选择至少一条重复记录")
+	}
+	switch req.Action {
+	case "ignore", "merge_path", "overwrite":
+	default:
+		return resp, fmt.Errorf("不支持的重复处理动作: %q", req.Action)
+	}
+
+	logItem, err := m.store.GetScanLog(req.ScanID)
+	if err != nil {
+		return resp, fmt.Errorf("读取扫描日志失败: %w", err)
+	}
+
+	var items []model.ScanDuplicateItem
+	if strings.TrimSpace(logItem.DuplicateDetails) != "" {
+		if err := json.Unmarshal([]byte(logItem.DuplicateDetails), &items); err != nil {
+			return resp, fmt.Errorf("解析重复记录明细失败: %w", err)
+		}
+	}
+
+	targetSet := make(map[string]struct{}, len(req.RelDirPaths))
+	for _, p := range req.RelDirPaths {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			targetSet[trimmed] = struct{}{}
+		}
+	}
+
+	var ffprobePath string
+	if req.Action == "overwrite" {
+		ffprobePath, _ = m.store.GetFFprobePath(runtime.GOOS)
+	}
+
+	for i := range items {
+		if _, matched := targetSet[items[i].RelDirPath]; !matched {
+			continue
+		}
+
+		switch req.Action {
+		case "ignore":
+			items[i].Resolution = "ignored"
+			resp.Processed++
+
+		case "merge_path":
+			if err := m.store.MergeSessionEnvPath(
+				items[i].ExistingID,
+				items[i].NewScanOS,
+				items[i].NewDirPath,
+				items[i].NewBaseVideoPath,
+			); err != nil {
+				resp.FailedCount++
+				resp.Errors = append(resp.Errors, model.ScanErrorItem{
+					Path:   items[i].NewDirPath,
+					Reason: fmt.Sprintf("补充环境路径失败: %v", err),
+				})
+				continue
+			}
+			items[i].Resolution = "path_merged"
+			resp.Processed++
+
+		case "overwrite":
+			if err := m.overwriteSessionFromDuplicate(items[i], ffprobePath); err != nil {
+				resp.FailedCount++
+				resp.Errors = append(resp.Errors, model.ScanErrorItem{
+					Path:   items[i].NewDirPath,
+					Reason: err.Error(),
+				})
+				continue
+			}
+			items[i].Resolution = "overwritten"
+			resp.Processed++
+		}
+	}
+
+	updatedJSON, err := json.Marshal(items)
+	if err != nil {
+		return resp, fmt.Errorf("序列化重复记录结果失败: %w", err)
+	}
+	if err := m.store.UpdateScanLogDuplicates(req.ScanID, string(updatedJSON)); err != nil {
+		return resp, fmt.Errorf("保存重复处理状态失败: %w", err)
+	}
+
+	resp.Items = items
+	resp.Message = fmt.Sprintf("已处理 %d 条重复记录（失败 %d 条）", resp.Processed, resp.FailedCount)
+	return resp, nil
+}
+
+// overwriteSessionFromDuplicate 根据重复条目重新读取本地目录统计并强制覆盖更新数据库记录
+func (m *Manager) overwriteSessionFromDuplicate(item model.ScanDuplicateItem, ffprobePath string) error {
+	isSess, hasOrbbec, baseVideoPath := DetectSessionDir(item.NewDirPath)
+	if !isSess {
+		return fmt.Errorf("目录 %q 在当前环境不可访问或不再包含有效基准视频", item.NewDirPath)
+	}
+
+	dirStats, err := collectSessionFilesFast(item.NewDirPath, nil, nil, baseVideoPath)
+	if err != nil {
+		return fmt.Errorf("统计目录文件失败: %w", err)
+	}
+	durationSec, err := media.ParseMP4DurationWithFFprobe(baseVideoPath, ffprobePath)
+	if err != nil {
+		return fmt.Errorf("解析视频时长失败: %w", err)
+	}
+
+	meta := ExtractPathMeta(item.NewDirPath)
+	scanOS := store.NormalizeOS(item.NewScanOS)
+	rec := model.SessionRecord{
+		RelDirPath:         item.RelDirPath,
+		RelBaseVideoPath:   ComputeRelBaseVideoPath(item.NewDirPath, baseVideoPath),
+		WorkDate:           meta.WorkDate,
+		RawTaskName:        meta.RawTaskName,
+		SceneName:          meta.SceneName,
+		Category:           item.NewCategory,
+		SessionName:        meta.SessionName,
+		PersonName:         meta.PersonName,
+		HeightCm:           meta.HeightCm,
+		SeqNo:              meta.SeqNo,
+		HasOrbbec:          hasOrbbec,
+		DurationSec:        durationSec,
+		TotalSizeBytes:     dirStats.totalSize,
+		VideoSizeBytes:     dirStats.videoSize,
+		BaseVideoSizeBytes: dirStats.baseVideoSize,
+		FileCount:          dirStats.fileCount,
+		VideoCount:         dirStats.videoCount,
+		SourceOS:           scanOS,
+		DirPath:            item.NewDirPath,
+		BaseVideoPath:      baseVideoPath,
+	}
+	if scanOS == "windows" {
+		rec.WinDirPath = item.NewDirPath
+		rec.WinBaseVideoPath = baseVideoPath
+	} else {
+		rec.LinuxDirPath = item.NewDirPath
+		rec.LinuxBaseVideoPath = baseVideoPath
+	}
+
+	if _, err := m.store.UpsertSession(rec, true); err != nil {
+		return fmt.Errorf("覆盖更新数据库失败: %w", err)
+	}
+	return nil
 }
 
 func (m *Manager) broadcastProgress(force bool) {

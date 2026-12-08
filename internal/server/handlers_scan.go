@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 
 	"video-stats/internal/model"
@@ -183,4 +184,45 @@ func (s *Server) handleScanLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, logs)
+}
+
+// handleGetScanDuplicates 查询指定扫描任务记录的相对路径重复对比列表
+func (s *Server) handleGetScanDuplicates(w http.ResponseWriter, r *http.Request) {
+	scanIDStr := strings.TrimSpace(r.URL.Query().Get("scan_id"))
+	scanID, err := strconv.ParseInt(scanIDStr, 10, 64)
+	if err != nil || scanID <= 0 {
+		writeError(w, http.StatusBadRequest, "无效的 scan_id 参数")
+		return
+	}
+
+	logItem, err := s.store.GetScanLog(scanID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("未找到扫描记录: %v", err))
+		return
+	}
+
+	items := make([]model.ScanDuplicateItem, 0)
+	if strings.TrimSpace(logItem.DuplicateDetails) != "" {
+		if err := json.Unmarshal([]byte(logItem.DuplicateDetails), &items); err != nil {
+			writeError(w, http.StatusInternalServerError, fmt.Sprintf("解析重复明细失败: %v", err))
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+// handleResolveDuplicates 对指定扫描记录中勾选的重复项执行忽略、补全环境路径或覆盖更新
+func (s *Server) handleResolveDuplicates(w http.ResponseWriter, r *http.Request) {
+	var req model.ResolveDuplicatesRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "请求体 JSON 格式错误")
+		return
+	}
+
+	resp, err := s.scanner.ResolveDuplicates(req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }

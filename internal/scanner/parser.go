@@ -18,6 +18,7 @@ var (
 
 // PathMeta 表示从有效工作目录路径中解析出的业务元数据
 type PathMeta struct {
+	RelDirPath  string // 跨平台规范化相对目录路径（统一使用 / 分隔）
 	WorkDate    string // 采集日期（YYYYMMDD，未匹配到则为 UNKNOWN）
 	RawTaskName string // 原始任务目录名称
 	SceneName   string // 归一化后的场景名称
@@ -83,8 +84,13 @@ func DetectSessionFromEntries(dirPath string, entries []os.DirEntry) (isSession 
 	return false, false, "", nil
 }
 
-// ExtractPathMeta 从有效工作目录路径向上追溯日期目录，并折叠嵌套重复的任务目录名
+// ExtractPathMeta 从有效工作目录路径向上追溯日期目录，并生成跨平台一致的规范化相对路径
 func ExtractPathMeta(sessionDir string) PathMeta {
+	return ExtractPathMetaWithRoot(sessionDir, "")
+}
+
+// ExtractPathMetaWithRoot 从工作目录路径解析业务元数据，并结合扫描根目录生成跨平台规范化相对路径
+func ExtractPathMetaWithRoot(sessionDir, scanRoot string) PathMeta {
 	cleanDir := filepath.Clean(sessionDir)
 	sessionName := filepath.Base(cleanDir)
 
@@ -109,10 +115,11 @@ func ExtractPathMeta(sessionDir string) PathMeta {
 		cur = parent
 	}
 
+	var collapsed []string
 	var rawTaskName string
 	if workDate != "UNKNOWN" && len(betweenReversed) > 0 {
 		// 反转为自日期目录向下的顺序，并对重复目录名做不区分大小写折叠
-		collapsed := make([]string, 0, len(betweenReversed))
+		collapsed = make([]string, 0, len(betweenReversed))
 		for i := len(betweenReversed) - 1; i >= 0; i-- {
 			seg := strings.TrimSpace(betweenReversed[i])
 			if seg == "" {
@@ -138,8 +145,10 @@ func ExtractPathMeta(sessionDir string) PathMeta {
 		rawTaskName = filepath.Base(filepath.Dir(cleanDir))
 	}
 
+	relDirPath := buildNormalizedRelDirPath(workDate, collapsed, rawTaskName, sessionName, cleanDir, scanRoot)
 	person, heightCm, seqNo := parseSessionName(sessionName)
 	return PathMeta{
+		RelDirPath:  relDirPath,
 		WorkDate:    workDate,
 		RawTaskName: rawTaskName,
 		SceneName:   NormalizeSceneName(rawTaskName),
@@ -148,6 +157,39 @@ func ExtractPathMeta(sessionDir string) PathMeta {
 		HeightCm:    heightCm,
 		SeqNo:       seqNo,
 	}
+}
+
+// buildNormalizedRelDirPath 构造从日期目录或扫描根目录起算的统一 / 分隔相对路径
+func buildNormalizedRelDirPath(workDate string, collapsed []string, rawTaskName, sessionName, cleanDir, scanRoot string) string {
+	if workDate != "UNKNOWN" {
+		parts := make([]string, 0, len(collapsed)+2)
+		parts = append(parts, workDate)
+		parts = append(parts, collapsed...)
+		parts = append(parts, sessionName)
+		return strings.Join(parts, "/")
+	}
+
+	cleanRoot := strings.TrimSpace(scanRoot)
+	if cleanRoot != "" {
+		if rel, err := filepath.Rel(filepath.Clean(cleanRoot), cleanDir); err == nil {
+			if rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				if rel == "." {
+					return "UNKNOWN/" + sessionName
+				}
+				return "UNKNOWN/" + filepath.ToSlash(rel)
+			}
+		}
+	}
+	return "UNKNOWN/" + rawTaskName + "/" + sessionName
+}
+
+// ComputeRelBaseVideoPath 计算基准视频相对于工作目录的路径（统一使用 / 分隔）
+func ComputeRelBaseVideoPath(sessionDir, baseVideoPath string) string {
+	rel, err := filepath.Rel(filepath.Clean(sessionDir), filepath.Clean(baseVideoPath))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return filepath.Base(baseVideoPath)
+	}
+	return filepath.ToSlash(rel)
 }
 
 // parseSessionName 解析 <person>-<height>-<seq> 格式；若不匹配则保留完整名称作为人员名

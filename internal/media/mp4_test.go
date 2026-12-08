@@ -173,3 +173,13 @@ func TestParseMP4DurationFMP4MEHDAndSIDX(t *testing.T) {
 		t.Fatalf("sidx v1 时长不符: got=%f want=45.678", durSIDXV1)
 	}
 }
+
+func TestFFprobePathValidation(t *testing.T) {
+	missingBin := filepath.Join(t.TempDir(), "not-exist-ffprobe")
+	if _, _, err := TestFFprobePath(missingBin); err == nil {
+		t.Fatal("期望不存在的 ffprobe 路径返回错误")
+	}
+	if _, err := ProbeDurationWithFFprobePath("dummy.mp4", missingBin); err == nil {
+		t.Fatal("期望无效 ffprobe 路径探测返回错误")
+	}
+}

@@ -138,4 +138,21 @@ func TestExtractPathMetaRepeatedTaskDirectories(t *testing.T) {
 	if metaNested2 != metaSingle || metaNested3 != metaSingle {
 		t.Fatalf("重复任务目录与单层路径解析结果不一致: single=%+v nested2=%+v nested3=%+v", metaSingle, metaNested2, metaNested3)
 	}
+
+	wantRel := "20260826/装配螺丝分拣-天奇新动力无锡新吴区/yangqingsen-176-9"
+	if metaNested2.RelDirPath != wantRel || metaSingle.RelDirPath != wantRel {
+		t.Fatalf("规范化相对路径错误: got=%q want=%q", metaNested2.RelDirPath, wantRel)
+	}
+
+	relVideo := ComputeRelBaseVideoPath(single, filepath.Join(single, "ego", "ego_left_0001.mp4"))
+	if relVideo != "ego/ego_left_0001.mp4" {
+		t.Fatalf("基准视频相对路径错误: got=%q", relVideo)
+	}
+
+	noDateRoot := filepath.Join(root, "misc_batch")
+	noDateSess := filepath.Join(noDateRoot, "sceneA", "worker-170-2")
+	metaNoDate := ExtractPathMetaWithRoot(noDateSess, noDateRoot)
+	if metaNoDate.RelDirPath != "UNKNOWN/sceneA/worker-170-2" {
+		t.Fatalf("无日期目录相对路径错误: got=%q", metaNoDate.RelDirPath)
+	}
 }

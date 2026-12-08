@@ -32,6 +32,13 @@
     scanPaths: [],
     browserEntries: [],
     browserPickedPaths: [],
+    latestDuplicateScanId: 0,
+    envCurrentOS: "",
+    dupDialogState: {
+      scanId: 0,
+      items: [],
+      selectedRelPaths: new Set(),
+    },
   };
 
   // ==================== 主题切换（遵循 Modern Web Guidance dark-mode-toggle） ====================
@@ -71,6 +78,23 @@
         applyScheme(e.newValue || "light dark");
       }
     });
+  }
+
+  // ==================== 顶栏滚动隐藏降级（不支持 scroll-state 查询时） ====================
+  function initTopBarScrollFallback() {
+    if (typeof CSS !== "undefined" && CSS.supports && CSS.supports("container-type", "scroll-state")) {
+      return;
+    }
+    const bar = document.getElementById("topBar");
+    if (!bar) return;
+    let lastY = window.scrollY;
+    window.addEventListener("scroll", () => {
+      const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      const y = Math.max(0, Math.min(window.scrollY, maxScroll));
+      if (y === lastY) return;
+      bar.classList.toggle("is-hidden", y > lastY && y > bar.offsetHeight);
+      lastY = y;
+    }, { passive: true });
   }
 
   // ==================== 原生 <dialog> light-dismiss 兜底与 returnValue 清理 ====================
@@ -426,8 +450,38 @@
     });
   }
 
+  function syncScanDrawerBrief() {
+    const drawer = document.getElementById("scanDrawer");
+    const toggleBtn = document.getElementById("btnToggleScanDrawer");
+    const brief = document.getElementById("scanSummaryBrief");
+    if (!drawer || !toggleBtn || !brief) return;
+
+    toggleBtn.setAttribute("aria-expanded", drawer.open ? "true" : "false");
+    if (drawer.open) {
+      brief.textContent = "点击收起";
+    } else if (state.scanPaths.length > 0) {
+      brief.textContent = `已选 ${state.scanPaths.length} 个目录 · 点击展开`;
+    } else {
+      brief.textContent = "点击展开选择目录";
+    }
+  }
+
   // ==================== 扫描控制与 SSE 进度 ====================
   function initScanControls() {
+    const drawer = document.getElementById("scanDrawer");
+    const toggleBtn = document.getElementById("btnToggleScanDrawer");
+    if (drawer && toggleBtn) {
+      toggleBtn.addEventListener("click", () => {
+        drawer.open = !drawer.open;
+        syncScanDrawerBrief();
+        if (drawer.open) {
+          drawer.scrollIntoView({ block: "nearest", behavior: "smooth" });
+          document.getElementById("scanPathInput").focus();
+        }
+      });
+      drawer.addEventListener("toggle", syncScanDrawerBrief);
+    }
+
     document.querySelectorAll(".chip-row .chip:not(.modal-cat-chip)").forEach((chip) => {
       chip.addEventListener("click", () => {
         document.getElementById("scanCategoryInput").value = chip.dataset.cat || "";
@@ -516,18 +570,34 @@
       document.getElementById("progressMessage").textContent = prog.message || "";
       const elapsedSec = prog.elapsed_ms ? ` · 耗时 ${(prog.elapsed_ms / 1000).toFixed(2)}s` : "";
       document.getElementById("progressStats").textContent =
-        `发现 ${prog.total_found} · 新增 ${prog.added_count} · 跳过 ${prog.skipped_count} · 更新 ${prog.updated_count} · 失败 ${prog.failed_count}${elapsedSec}`;
+        `发现 ${prog.total_found} · 新增 ${prog.added_count} · 重复 ${prog.duplicate_count || 0} · 跳过 ${prog.skipped_count} · 更新 ${prog.updated_count} · 失败 ${prog.failed_count}${elapsedSec}`;
       document.getElementById("progressCurrentDir").textContent = prog.current_dir ? `当前：${prog.current_dir}` : "";
       if (prog.running) {
         bar.removeAttribute("value");
+        const brief = document.getElementById("scanSummaryBrief");
+        if (brief) brief.textContent = `扫描中 · 已发现 ${prog.total_found}`;
       } else {
         bar.value = 100;
+        syncScanDrawerBrief();
+      }
+
+      const dupBanner = document.getElementById("scanDuplicateBanner");
+      const dupText = document.getElementById("scanDuplicateBannerText");
+      if (!prog.running && (prog.duplicate_count || 0) > 0 && prog.scan_id > 0) {
+        state.latestDuplicateScanId = prog.scan_id;
+        dupText.textContent = `本次扫描检测到 ${prog.duplicate_count} 条与数据库相对路径重复的记录，可补充当前环境路径或覆盖更新`;
+        dupBanner.hidden = false;
+      } else {
+        dupBanner.hidden = true;
       }
     }
 
     if (state.lastScanRunning && !prog.running) {
       loadDashboardAndSessions();
       loadScanLogs();
+      if ((prog.duplicate_count || 0) > 0 && prog.scan_id > 0) {
+        openDuplicateDialog(prog.scan_id);
+      }
     }
     state.lastScanRunning = !!prog.running;
   }
@@ -638,17 +708,17 @@
       return;
     }
 
-    const topItems = items.slice(0, 10);
+    const topItems = items.slice(0, 8);
     const metric = state.chartMetric;
     const values = topItems.map((it) => (metric === "size" ? it.total_size_bytes : it.total_duration_sec));
     const maxVal = Math.max(...values, 1);
 
-    const rowH = 34;
-    const width = 760;
-    const leftPad = 210;
-    const rightPad = 120;
+    const rowH = 24;
+    const width = 460;
+    const leftPad = 135;
+    const rightPad = 76;
     const barMaxW = width - leftPad - rightPad;
-    const height = topItems.length * rowH + 20;
+    const height = topItems.length * rowH + 14;
 
     const svg = createSVGElement("svg", {
       viewBox: `0 0 ${width} ${height}`,
@@ -661,33 +731,33 @@
     topItems.forEach((item, idx) => {
       const val = values[idx];
       const barW = Math.max(4, (val / maxVal) * barMaxW);
-      const y = idx * rowH + 10;
+      const y = idx * rowH + 6;
 
-      const labelText = item.name.length > 15 ? `${item.name.slice(0, 14)}…` : item.name;
+      const labelText = item.name.length > 11 ? `${item.name.slice(0, 10)}…` : item.name;
       const text = createSVGElement("text", {
-        x: leftPad - 10,
-        y: y + 17,
+        x: leftPad - 8,
+        y: y + 14,
         "text-anchor": "end",
         fill: "currentColor",
-        "font-size": "12",
+        "font-size": "11",
       });
       text.textContent = labelText;
 
       const track = createSVGElement("rect", {
         x: leftPad,
-        y: y + 4,
+        y: y + 3,
         width: barMaxW,
-        height: 18,
-        rx: 4,
+        height: 14,
+        rx: 3,
         fill: "var(--surface-muted)",
       });
 
       const bar = createSVGElement("rect", {
         x: leftPad,
-        y: y + 4,
+        y: y + 3,
         width: barW,
-        height: 18,
-        rx: 4,
+        height: 14,
+        rx: 3,
         fill: "var(--accent)",
         style: "cursor:pointer",
       });
@@ -700,10 +770,10 @@
       });
 
       const valText = createSVGElement("text", {
-        x: leftPad + barMaxW + 10,
-        y: y + 17,
+        x: leftPad + barMaxW + 8,
+        y: y + 14,
         fill: "var(--text-muted)",
-        "font-size": "12",
+        "font-size": "11",
       });
       valText.textContent = metric === "size"
         ? formatBytes(item.total_size_bytes)
@@ -731,53 +801,53 @@
     const base = totalDur > 0 ? totalDur : totalCnt;
     const orbbecVal = totalDur > 0 ? ov.orbbec_duration : ov.orbbec_count;
     const ratio = Math.min(1, Math.max(0, orbbecVal / base));
-    const r = 56;
+    const r = 44;
     const c = 2 * Math.PI * r;
     const orbbecDash = ratio * c;
 
     const svg = createSVGElement("svg", {
-      viewBox: "0 0 320 210",
+      viewBox: "0 0 280 190",
       width: "100%",
-      height: 210,
+      height: 190,
       role: "img",
       "aria-label": "有奥比与无奥比设备对比环形图",
     });
 
     const bgRing = createSVGElement("circle", {
-      cx: 90,
-      cy: 105,
+      cx: 140,
+      cy: 64,
       r,
       fill: "none",
       stroke: "var(--non-orbbec)",
-      "stroke-width": 22,
+      "stroke-width": 16,
     });
     const fgRing = createSVGElement("circle", {
-      cx: 90,
-      cy: 105,
+      cx: 140,
+      cy: 64,
       r,
       fill: "none",
       stroke: "var(--orbbec)",
-      "stroke-width": 22,
+      "stroke-width": 16,
       "stroke-dasharray": `${orbbecDash} ${c}`,
-      transform: "rotate(-90 90 105)",
+      transform: "rotate(-90 140 64)",
     });
 
     const centerPct = createSVGElement("text", {
-      x: 90,
-      y: 102,
+      x: 140,
+      y: 63,
       "text-anchor": "middle",
       fill: "currentColor",
-      "font-size": "18",
+      "font-size": "15",
       "font-weight": "700",
     });
     centerPct.textContent = `${(ratio * 100).toFixed(1)}%`;
 
     const centerSub = createSVGElement("text", {
-      x: 90,
-      y: 120,
+      x: 140,
+      y: 78,
       "text-anchor": "middle",
       fill: "var(--text-muted)",
-      "font-size": "11",
+      "font-size": "10",
     });
     centerSub.textContent = "有奥比时长占比";
 
@@ -785,44 +855,34 @@
 
     const legends = [
       {
-        y: 66,
+        y: 130,
         color: "var(--orbbec)",
-        title: `有奥比设备：${ov.orbbec_count} 次`,
-        sub: `${formatDuration(ov.orbbec_duration)} · ${formatBytes(ov.orbbec_size_bytes)}`,
+        text: `有奥比：${ov.orbbec_count}次 · ${formatDuration(ov.orbbec_duration)} · ${formatBytes(ov.orbbec_size_bytes)}`,
       },
       {
-        y: 122,
+        y: 154,
         color: "var(--non-orbbec)",
-        title: `无奥比设备：${ov.non_orbbec_count} 次`,
-        sub: `${formatDuration(ov.non_orbbec_duration)} · ${formatBytes(ov.non_orbbec_size_bytes)}`,
+        text: `无奥比：${ov.non_orbbec_count}次 · ${formatDuration(ov.non_orbbec_duration)} · ${formatBytes(ov.non_orbbec_size_bytes)}`,
       },
     ];
 
     legends.forEach((lg) => {
       const dot = createSVGElement("rect", {
-        x: 168,
+        x: 16,
         y: lg.y,
-        width: 12,
-        height: 12,
-        rx: 3,
+        width: 10,
+        height: 10,
+        rx: 2,
         fill: lg.color,
       });
       const t1 = createSVGElement("text", {
-        x: 186,
-        y: lg.y + 11,
+        x: 32,
+        y: lg.y + 9,
         fill: "currentColor",
-        "font-size": "12",
-        "font-weight": "600",
-      });
-      t1.textContent = lg.title;
-      const t2 = createSVGElement("text", {
-        x: 186,
-        y: lg.y + 28,
-        fill: "var(--text-muted)",
         "font-size": "11",
       });
-      t2.textContent = lg.sub;
-      svg.append(dot, t1, t2);
+      t1.textContent = lg.text;
+      svg.append(dot, t1);
     });
 
     container.appendChild(svg);
@@ -840,14 +900,14 @@
     }
 
     const maxDur = Math.max(...items.map((it) => it.total_duration_sec), 1);
-    const barGap = 14;
-    const barW = 36;
-    const leftPad = 56;
-    const rightPad = 24;
-    const topPad = 24;
-    const plotH = 140;
-    const width = Math.max(720, leftPad + rightPad + items.length * (barW + barGap));
-    const height = topPad + plotH + 46;
+    const barGap = 10;
+    const barW = 28;
+    const leftPad = 36;
+    const rightPad = 16;
+    const topPad = 20;
+    const plotH = 112;
+    const width = Math.max(460, leftPad + rightPad + items.length * (barW + barGap));
+    const height = topPad + plotH + 34;
 
     const svg = createSVGElement("svg", {
       viewBox: `0 0 ${width} ${height}`,
@@ -867,7 +927,7 @@
     svg.appendChild(axis);
 
     items.forEach((it, i) => {
-      const x = leftPad + i * (barW + barGap) + 8;
+      const x = leftPad + i * (barW + barGap) + 6;
       const h = Math.max(4, (it.total_duration_sec / maxDur) * plotH);
       const y = topPad + plotH - h;
 
@@ -876,7 +936,7 @@
         y,
         width: barW,
         height: h,
-        rx: 4,
+        rx: 3,
         fill: "var(--accent)",
       });
       const tip = createSVGElement("title");
@@ -885,19 +945,19 @@
 
       const cntTxt = createSVGElement("text", {
         x: x + barW / 2,
-        y: y - 6,
+        y: y - 5,
         "text-anchor": "middle",
         fill: "var(--text-muted)",
-        "font-size": "11",
+        "font-size": "10",
       });
       cntTxt.textContent = `${it.session_count}次`;
 
       const dateTxt = createSVGElement("text", {
         x: x + barW / 2,
-        y: topPad + plotH + 18,
+        y: topPad + plotH + 16,
         "text-anchor": "middle",
         fill: "var(--text-muted)",
-        "font-size": "11",
+        "font-size": "10",
       });
       dateTxt.textContent = it.work_date.length === 8 ? `${it.work_date.slice(4, 6)}-${it.work_date.slice(6, 8)}` : it.work_date;
 
@@ -907,35 +967,52 @@
     container.appendChild(svg);
   }
 
-  // ==================== 多维汇总 Tab 与表格 ====================
+  // ==================== 多维汇总 Tab 与表格（遵循 Modern Web Guidance tabs） ====================
   function initSummaryTabs() {
     const tablist = document.getElementById("summaryTablist");
     const tabs = [...tablist.querySelectorAll('[role="tab"]')];
 
-    function activateTab(selected) {
+    function activateTab(selected, shouldScroll) {
       tabs.forEach((tab) => {
         const isTarget = tab === selected;
         tab.setAttribute("aria-selected", isTarget ? "true" : "false");
         const panel = document.getElementById(tab.dataset.panel);
-        if (panel) panel.hidden = !isTarget;
+        if (!panel) return;
+        if (isTarget) {
+          panel.hidden = false;
+          panel.tabIndex = 0;
+        } else {
+          panel.hidden = "until-found";
+          panel.removeAttribute("tabindex");
+        }
       });
+      if (shouldScroll) {
+        selected.scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" });
+      }
     }
 
     tabs.forEach((tab, idx) => {
-      tab.addEventListener("click", () => activateTab(tab));
+      tab.addEventListener("click", () => activateTab(tab, true));
       tab.addEventListener("keydown", (e) => {
         if (e.key === "ArrowRight") {
           e.preventDefault();
           const next = tabs[(idx + 1) % tabs.length];
           next.focus();
-          activateTab(next);
+          activateTab(next, true);
         } else if (e.key === "ArrowLeft") {
           e.preventDefault();
           const prev = tabs[(idx - 1 + tabs.length) % tabs.length];
           prev.focus();
-          activateTab(prev);
+          activateTab(prev, true);
         }
       });
+
+      const panel = document.getElementById(tab.dataset.panel);
+      if (panel) {
+        panel.addEventListener("beforematch", () => {
+          activateTab(tab, true);
+        });
+      }
     });
   }
 
@@ -1337,8 +1414,15 @@
 
   function renderScanLogs(logs) {
     const tbody = document.getElementById("tbodyScanLogs");
+    const historyBadge = document.getElementById("historyBadge");
     tbody.replaceChildren();
+
+    let totalPendingDup = 0;
     if (!logs.length) {
+      if (historyBadge) {
+        historyBadge.textContent = "0";
+        historyBadge.classList.remove("has-pending");
+      }
       const tr = document.createElement("tr");
       const td = document.createElement("td");
       td.colSpan = 11;
@@ -1377,19 +1461,50 @@
       });
 
       const tdErr = document.createElement("td");
+      const actionWrap = document.createElement("div");
+      actionWrap.className = "btn-group";
+
+      if ((lg.duplicate_count || 0) > 0) {
+        let dupItems = [];
+        try {
+          dupItems = JSON.parse(lg.duplicate_details || "[]");
+        } catch (e) {}
+        const pendingCnt = dupItems.filter((it) => it.resolution === "pending").length;
+        totalPendingDup += pendingCnt;
+        const dupBtn = document.createElement("button");
+        dupBtn.type = "button";
+        dupBtn.className = "btn btn-secondary btn-sm";
+        dupBtn.textContent = pendingCnt > 0
+          ? `处理重复 (${pendingCnt}/${lg.duplicate_count})`
+          : `查看重复 (${lg.duplicate_count})`;
+        dupBtn.addEventListener("click", () => openDuplicateDialog(lg.id));
+        actionWrap.appendChild(dupBtn);
+      }
+
       if (lg.failed_count > 0) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "btn btn-secondary btn-sm";
         btn.textContent = "查看异常";
         btn.addEventListener("click", () => showErrorDetailModal(lg.error_details));
-        tdErr.appendChild(btn);
+        actionWrap.appendChild(btn);
+      }
+
+      if (actionWrap.childElementCount > 0) {
+        tdErr.appendChild(actionWrap);
       } else {
         tdErr.textContent = "-";
       }
       tr.appendChild(tdErr);
       tbody.appendChild(tr);
     });
+
+    if (historyBadge) {
+      historyBadge.classList.toggle("has-pending", totalPendingDup > 0);
+      historyBadge.textContent = totalPendingDup > 0
+        ? `${logs.length} · 待处理${totalPendingDup}`
+        : String(logs.length);
+    }
   }
 
   function showErrorDetailModal(errorDetailsJSON) {
@@ -1417,6 +1532,302 @@
       });
     }
     document.getElementById("errorDetailDialog").showModal();
+  }
+
+  // ==================== 环境设置弹窗（分操作系统配置 ffprobe 路径） ====================
+  const envSettingsDialog = document.getElementById("envSettingsDialog");
+
+  function getEnvInputByOS(osType) {
+    if (osType === "windows") return document.getElementById("ffprobeInputWindows");
+    if (osType === "darwin") return document.getElementById("ffprobeInputDarwin");
+    return document.getElementById("ffprobeInputLinux");
+  }
+
+  function formatOSLabel(osType) {
+    if (osType === "windows") return "Windows";
+    if (osType === "darwin") return "macOS";
+    if (osType === "both") return "Windows + Linux";
+    if (osType === "linux") return "Linux";
+    return osType || "-";
+  }
+
+  async function openEnvSettingsDialog() {
+    const resultEl = document.getElementById("ffprobeTestResult");
+    resultEl.hidden = true;
+    resultEl.textContent = "";
+    resultEl.className = "ffprobe-test-result";
+
+    try {
+      const data = await apiFetch("/api/settings/env");
+      state.envCurrentOS = data.current_os || "linux";
+      document.getElementById("envCurrentOSBadge").textContent = formatOSLabel(state.envCurrentOS);
+
+      (data.settings || []).forEach((item) => {
+        const input = getEnvInputByOS(item.os_type);
+        if (input) input.value = item.ffprobe_path || "";
+      });
+
+      document.querySelectorAll(".env-setting-item").forEach((box) => {
+        const isCurrent = box.dataset.os === state.envCurrentOS;
+        box.classList.toggle("is-current", isCurrent);
+        const tag = box.querySelector(".env-current-tag");
+        if (tag) tag.hidden = !isCurrent;
+      });
+
+      envSettingsDialog.showModal();
+    } catch (err) {
+      showToast(`读取环境设置失败：${err.message}`);
+    }
+  }
+
+  async function submitEnvSettings(e) {
+    e.preventDefault();
+    const payload = {
+      settings: [
+        { os_type: "windows", ffprobe_path: document.getElementById("ffprobeInputWindows").value.trim() },
+        { os_type: "linux", ffprobe_path: document.getElementById("ffprobeInputLinux").value.trim() },
+        { os_type: "darwin", ffprobe_path: document.getElementById("ffprobeInputDarwin").value.trim() },
+      ],
+    };
+    try {
+      const res = await apiFetch("/api/settings/env", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      showToast(res.message || "环境配置已保存");
+      envSettingsDialog.close();
+    } catch (err) {
+      showToast(`保存配置失败：${err.message}`);
+    }
+  }
+
+  async function testCurrentEnvFFprobe() {
+    const curInput = getEnvInputByOS(state.envCurrentOS);
+    const ffprobePath = curInput ? curInput.value.trim() : "";
+    const resultEl = document.getElementById("ffprobeTestResult");
+    resultEl.hidden = false;
+    resultEl.className = "ffprobe-test-result";
+    resultEl.textContent = "正在检测当前环境 ffprobe...";
+
+    try {
+      const res = await apiFetch("/api/settings/ffprobe/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ffprobe_path: ffprobePath }),
+      });
+      if (res.ok) {
+        resultEl.classList.add("is-ok");
+        resultEl.textContent = res.version ? `${res.message}（${res.version}）` : res.message;
+      } else {
+        resultEl.classList.add("is-err");
+        resultEl.textContent = res.message || "ffprobe 检测失败";
+      }
+    } catch (err) {
+      resultEl.classList.add("is-err");
+      resultEl.textContent = `检测异常：${err.message}`;
+    }
+  }
+
+  function initEnvSettingsDialog() {
+    document.getElementById("btnOpenSettings").addEventListener("click", openEnvSettingsDialog);
+    document.getElementById("btnCloseSettingsDialog").addEventListener("click", () => envSettingsDialog.close());
+    document.getElementById("btnCancelSettings").addEventListener("click", () => envSettingsDialog.close());
+    document.getElementById("envSettingsForm").addEventListener("submit", submitEnvSettings);
+    document.getElementById("btnTestFFprobe").addEventListener("click", testCurrentEnvFFprobe);
+  }
+
+  // ==================== 重复记录对比与后续处理弹窗 ====================
+  const duplicateDialog = document.getElementById("duplicateDialog");
+
+  function resolutionLabel(res) {
+    switch (res) {
+      case "pending":
+        return { text: "待处理", cls: "badge badge-pending" };
+      case "ignored":
+        return { text: "已忽略", cls: "badge badge-muted" };
+      case "path_merged":
+        return { text: "已补路径", cls: "badge badge-done" };
+      case "overwritten":
+        return { text: "已覆盖", cls: "badge badge-done" };
+      default:
+        return { text: res || "-", cls: "badge badge-muted" };
+    }
+  }
+
+  async function openDuplicateDialog(scanId) {
+    if (!scanId) return;
+    try {
+      const items = await apiFetch(`/api/scan/duplicates?scan_id=${encodeURIComponent(String(scanId))}`);
+      state.dupDialogState.scanId = scanId;
+      state.dupDialogState.items = items || [];
+      state.dupDialogState.selectedRelPaths = new Set(
+        state.dupDialogState.items.filter((it) => it.resolution === "pending").map((it) => it.rel_dir_path)
+      );
+      renderDuplicateItems();
+      duplicateDialog.showModal();
+    } catch (err) {
+      showToast(`加载重复明细失败：${err.message}`);
+    }
+  }
+
+  function renderDuplicateItems() {
+    const items = state.dupDialogState.items;
+    const pendingCount = items.filter((it) => it.resolution === "pending").length;
+    document.getElementById("dupSummaryText").textContent =
+      `共 ${items.length} 条重复记录（待处理 ${pendingCount} 条）`;
+
+    const tbody = document.getElementById("tbodyDuplicateItems");
+    tbody.replaceChildren();
+
+    if (!items.length) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 5;
+      td.textContent = "本次扫描没有重复记录";
+      td.style.textAlign = "center";
+      td.style.color = "var(--text-muted)";
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      updateDupActionButtons();
+      return;
+    }
+
+    items.forEach((it) => {
+      const tr = document.createElement("tr");
+
+      const tdCheck = document.createElement("td");
+      tdCheck.className = "col-check";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = state.dupDialogState.selectedRelPaths.has(it.rel_dir_path);
+      cb.setAttribute("aria-label", `选择重复记录 ${it.rel_dir_path}`);
+      cb.addEventListener("change", () => {
+        if (cb.checked) state.dupDialogState.selectedRelPaths.add(it.rel_dir_path);
+        else state.dupDialogState.selectedRelPaths.delete(it.rel_dir_path);
+        updateDupActionButtons();
+      });
+      tdCheck.appendChild(cb);
+      tr.appendChild(tdCheck);
+
+      const tdRel = document.createElement("td");
+      tdRel.className = "mono dup-meta-line";
+      tdRel.textContent = it.rel_dir_path;
+      tr.appendChild(tdRel);
+
+      const tdOld = document.createElement("td");
+      const oldHead = document.createElement("div");
+      oldHead.textContent = `环境：${formatOSLabel(it.existing_source_os)} · ${formatDuration(it.existing_duration_sec)} · ${formatBytes(it.existing_total_size_bytes)}`;
+      tdOld.appendChild(oldHead);
+      if (it.existing_win_dir_path) {
+        const winLine = document.createElement("div");
+        winLine.className = "mono dup-meta-line";
+        winLine.textContent = `Win: ${it.existing_win_dir_path}`;
+        tdOld.appendChild(winLine);
+      }
+      if (it.existing_linux_dir_path) {
+        const linuxLine = document.createElement("div");
+        linuxLine.className = "mono dup-meta-line";
+        linuxLine.textContent = `Linux: ${it.existing_linux_dir_path}`;
+        tdOld.appendChild(linuxLine);
+      }
+      tr.appendChild(tdOld);
+
+      const tdNew = document.createElement("td");
+      const newHead = document.createElement("div");
+      newHead.textContent = `本次：${formatOSLabel(it.new_scan_os)}${it.new_category ? ` · 分类 ${it.new_category}` : ""}`;
+      const newPath = document.createElement("div");
+      newPath.className = "mono dup-meta-line";
+      newPath.textContent = it.new_dir_path;
+      tdNew.append(newHead, newPath);
+      tr.appendChild(tdNew);
+
+      const tdStatus = document.createElement("td");
+      const badgeInfo = resolutionLabel(it.resolution);
+      const badge = document.createElement("span");
+      badge.className = badgeInfo.cls;
+      badge.textContent = badgeInfo.text;
+      tdStatus.appendChild(badge);
+      tr.appendChild(tdStatus);
+
+      tbody.appendChild(tr);
+    });
+
+    updateDupActionButtons();
+  }
+
+  function updateDupActionButtons() {
+    const items = state.dupDialogState.items;
+    const selectedCount = state.dupDialogState.selectedRelPaths.size;
+    document.getElementById("btnDupIgnore").disabled = selectedCount === 0;
+    document.getElementById("btnDupMergePath").disabled = selectedCount === 0;
+    document.getElementById("btnDupOverwrite").disabled = selectedCount === 0;
+
+    const checkAll = document.getElementById("checkAllDupRows");
+    if (items.length > 0 && items.every((it) => state.dupDialogState.selectedRelPaths.has(it.rel_dir_path))) {
+      checkAll.checked = true;
+      checkAll.indeterminate = false;
+    } else if (selectedCount > 0) {
+      checkAll.checked = false;
+      checkAll.indeterminate = true;
+    } else {
+      checkAll.checked = false;
+      checkAll.indeterminate = false;
+    }
+  }
+
+  async function resolveSelectedDuplicates(action) {
+    const relPaths = [...state.dupDialogState.selectedRelPaths];
+    if (!relPaths.length || !state.dupDialogState.scanId) return;
+
+    try {
+      const res = await apiFetch("/api/scan/duplicates/resolve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scan_id: state.dupDialogState.scanId,
+          rel_dir_paths: relPaths,
+          action,
+        }),
+      });
+      state.dupDialogState.items = res.items || [];
+      state.dupDialogState.selectedRelPaths = new Set(
+        state.dupDialogState.items.filter((it) => it.resolution === "pending").map((it) => it.rel_dir_path)
+      );
+      renderDuplicateItems();
+
+      if (res.failed_count > 0 && res.errors && res.errors.length > 0) {
+        showToast(`${res.message}（${res.errors[0].reason}）`);
+      } else {
+        showToast(res.message || "重复记录处理完成");
+      }
+
+      loadDashboardAndSessions();
+      loadScanLogs();
+    } catch (err) {
+      showToast(`处理失败：${err.message}`);
+    }
+  }
+
+  function initDuplicateDialog() {
+    document.getElementById("btnOpenLatestDuplicates").addEventListener("click", () => {
+      if (state.latestDuplicateScanId > 0) {
+        openDuplicateDialog(state.latestDuplicateScanId);
+      }
+    });
+    document.getElementById("btnCloseDuplicateDialog").addEventListener("click", () => duplicateDialog.close());
+    document.getElementById("btnCloseDuplicateFooter").addEventListener("click", () => duplicateDialog.close());
+    document.getElementById("checkAllDupRows").addEventListener("change", (e) => {
+      const checked = e.target.checked;
+      state.dupDialogState.items.forEach((it) => {
+        if (checked) state.dupDialogState.selectedRelPaths.add(it.rel_dir_path);
+        else state.dupDialogState.selectedRelPaths.delete(it.rel_dir_path);
+      });
+      renderDuplicateItems();
+    });
+    document.getElementById("btnDupIgnore").addEventListener("click", () => resolveSelectedDuplicates("ignore"));
+    document.getElementById("btnDupMergePath").addEventListener("click", () => resolveSelectedDuplicates("merge_path"));
+    document.getElementById("btnDupOverwrite").addEventListener("click", () => resolveSelectedDuplicates("overwrite"));
   }
 
   // ==================== 事件绑定与初始化 ====================
@@ -1545,7 +1956,10 @@
 
   async function bootstrap() {
     initThemeToggle();
+    initTopBarScrollFallback();
     initDialogs();
+    initEnvSettingsDialog();
+    initDuplicateDialog();
     initBrowserEvents();
     initScanControls();
     initSummaryTabs();
