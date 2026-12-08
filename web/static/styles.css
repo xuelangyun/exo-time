@@ -1,3 +1,16 @@
+/* 注册横向滚动边缘渐隐动画属性（遵循 Modern Web Guidance scrollability-affordance-hints） */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 :root {
   color-scheme: light dark;
 
@@ -517,7 +530,7 @@ select {
 
 .scan-row {
   display: grid;
-  grid-template-columns: 1.55fr 1fr;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
   gap: 0.65rem;
   align-items: end;
 }
@@ -731,7 +744,7 @@ select {
 /* ==================== 3 列一体可视化图表行 ==================== */
 .charts-strip {
   display: grid;
-  grid-template-columns: 1.35fr 0.85fr 1.35fr;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr) minmax(0, 1.35fr);
   gap: var(--gap-md);
   align-items: stretch;
 }
@@ -739,10 +752,13 @@ select {
 .chart-card {
   display: flex;
   flex-direction: column;
+  min-inline-size: 0;
+  overflow: clip;
 }
 
 .svg-chart-box {
   inline-size: 100%;
+  min-inline-size: 0;
   min-block-size: 185px;
   overflow-x: auto;
   flex: 1;
@@ -752,6 +768,18 @@ select {
 
 .svg-chart-box svg {
   display: block;
+}
+
+.chart-trend .card-header {
+  flex-wrap: nowrap;
+}
+
+.chart-trend .segmented {
+  flex-shrink: 0;
+}
+
+.chart-trend .svg-chart-box {
+  overflow: clip;
 }
 
 .trend-header-main {
@@ -770,8 +798,10 @@ select {
   display: flex;
   align-items: stretch;
   inline-size: 100%;
+  min-inline-size: 0;
   block-size: 188px;
   gap: 0.25rem;
+  overflow: hidden;
 }
 
 .date-chart-yaxis {
@@ -789,12 +819,38 @@ select {
 }
 
 .date-chart-scroll {
-  flex: 1;
+  flex: 1 1 0;
   min-inline-size: 0;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-gutter: stable;
   overscroll-behavior-x: contain;
+}
+
+@supports (animation-timeline: scroll(self inline)) {
+  .date-chart-scroll {
+    --fade-size: 1.75rem;
+    scroll-padding-inline: var(--fade-size);
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to right, black, transparent) 0 0 / var(--fade-start) 100% no-repeat no-clip,
+      linear-gradient(to right, transparent, black) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
+    animation: reveal-fade-start linear both, hide-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+  }
+}
+
+@keyframes reveal-fade-start {
+  to {
+    --fade-start: var(--fade-size);
+  }
+}
+
+@keyframes hide-fade-end {
+  from {
+    --fade-end: var(--fade-size);
+  }
 }
 
 .date-chart-scroll svg {
