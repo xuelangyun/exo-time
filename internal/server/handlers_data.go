@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/csv"
 	"encoding/json"
+	"log"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -92,7 +93,7 @@ func (s *Server) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 	filter.Page = 1
 	filter.PageSize = 5000
 
-	resp, err := s.store.QuerySessions(filter)
+	firstPage, err := s.store.QuerySessions(filter)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -113,7 +114,18 @@ func (s *Server) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 		"基准视频大小(字节)", "文件数", "视频数", "工作目录路径", "基准视频路径", "更新时间",
 	})
 
-	for _, item := range resp.Items {
+	totalPages := (firstPage.Total + filter.PageSize - 1) / filter.PageSize
+	for page := 1; page <= totalPages; page++ {
+		resp := firstPage
+		if page > 1 {
+			filter.Page = page
+			resp, err = s.store.QuerySessions(filter)
+			if err != nil {
+				log.Printf("CSV 导出读取第 %d 页失败: %v", page, err)
+				return
+			}
+		}
+		for _, item := range resp.Items {
 		devLabel := "无奥比"
 		if item.HasOrbbec {
 			devLabel = "有奥比"
@@ -141,6 +153,7 @@ func (s *Server) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 			csvSafeCell(item.BaseVideoPath),
 			csvSafeCell(item.UpdatedAt),
 		})
+		}
 	}
 	cw.Flush()
 }
