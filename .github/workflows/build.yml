@@ -45,13 +45,19 @@ jobs:
         if: matrix.os == 'windows'
         shell: bash
         run: |
-          python -m pip install --disable-pip-version-check cairosvg pillow
+          python -m pip install --disable-pip-version-check pillow
           python - <<'PY'
-          import cairosvg
-          from PIL import Image
-          cairosvg.svg2png(url="web/static/favicon.svg", write_to="dist-icon.png", output_width=256, output_height=256)
-          image = Image.open("dist-icon.png").convert("RGBA")
-          image.save("exo-time.ico", format="ICO", sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])
+          from PIL import Image, ImageDraw
+          scale = 4
+          size = 64 * scale
+          image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+          draw = ImageDraw.Draw(image)
+          s = scale
+          draw.rounded_rectangle((0, 0, 64*s-1, 64*s-1), radius=14*s, fill="#1769e8")
+          draw.ellipse((12*s, 12*s, 52*s, 52*s), outline="white", width=5*s)
+          draw.line((32*s, 19*s, 32*s, 33*s, 41*s, 39*s), fill="white", width=5*s, joint="curve")
+          draw.ellipse((29*s, 29*s, 35*s, 35*s), fill="#58d68d")
+          image.resize((256, 256), Image.Resampling.LANCZOS).save("exo-time.ico", format="ICO", sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])
           PY
           go run github.com/akavel/rsrc@v0.10.2 -ico exo-time.ico -o rsrc_windows_amd64.syso
 
