@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      var savedScheme = localStorage.getItem("color-scheme");
+      if (savedScheme === "light" || savedScheme === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = savedScheme;
+      }
+    } catch (e) {}
+  </script>
+  <title>视频与场景采集统计看板</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部栏 -->
+    <header class="topbar">
+      <div class="topbar-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="2" y="4" width="14" height="16" rx="2.5"></rect>
+            <path d="M16 9l6-3.5v13L16 15z"></path>
+          </svg>
+        </div>
+        <div>
+          <h1>视频与场景采集统计看板</h1>
+          <p class="topbar-sub">SQLite 本地持久化 · 自动去重 · 有/无奥比双设备规则统计</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" class="btn btn-secondary" id="btnRefreshAll">
+          刷新统计
+        </button>
+        <button type="button" class="btn btn-ghost theme-toggle" id="btnThemeToggle" aria-label="切换深浅色主题">
+          <span class="theme-label-dark">深色模式</span>
+          <span class="theme-label-light">浅色模式</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- 磁盘扫描控制面板 -->
+      <section class="card scan-card" aria-labelledby="scan-heading">
+        <div class="card-header">
+          <div>
+            <h2 id="scan-heading">磁盘路径扫描</h2>
+            <p class="card-desc">
+              有奥比以 <code>ego/ego_left_0001.mp4</code> 为基准；无奥比以 <code>ego_cam1.MP4</code> 为基准。按「日期 + 任务名 + 工作目录」自动去重。
+            </p>
+          </div>
+          <span class="status-pill" id="scanStatusPill" data-status="idle">就绪</span>
+        </div>
+
+        <form id="scanForm" class="scan-form">
+          <div class="scan-row">
+            <div class="field-group field-path">
+              <label for="scanPathInput">目标磁盘或目录路径（支持添加多个文件夹一次顺序扫描）</label>
+              <div class="input-with-btn">
+                <input
+                  type="text"
+                  id="scanPathInput"
+                  name="path"
+                  placeholder="输入路径后点击添加，或点击右侧浏览磁盘多选"
+                  autocomplete="off"
+                >
+                <button type="button" class="btn btn-secondary" id="btnAddScanPath">
+                  添加到列表
+                </button>
+                <button type="button" class="btn btn-secondary" id="btnOpenBrowser">
+                  浏览磁盘(多选)
+                </button>
+              </div>
+              <div class="selected-paths-box" id="selectedPathsBox" hidden>
+                <div class="selected-paths-header">
+                  <span id="selectedPathsTitle">已选 0 个待扫描文件夹：</span>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btnClearScanPaths">清空列表</button>
+                </div>
+                <ul class="path-tag-list" id="selectedPathsList"></ul>
+              </div>
+            </div>
+
+            <div class="field-group field-category">
+              <label for="scanCategoryInput">归属场景分类（可选）</label>
+              <input
+                type="text"
+                id="scanCategoryInput"
+                name="category"
+                placeholder="如：家居 / 工业"
+                autocomplete="off"
+              >
+              <div class="chip-row" aria-label="常用分类快捷选择">
+                <button type="button" class="chip" data-cat="家居">家居</button>
+                <button type="button" class="chip" data-cat="工业">工业</button>
+                <button type="button" class="chip" data-cat="商超">商超</button>
+                <button type="button" class="chip" data-cat="办公">办公</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="scan-actions">
+            <label class="checkbox-label" for="forceUpdateCheck">
+              <input type="checkbox" id="forceUpdateCheck" name="force_update">
+              <span>强制更新已存在记录（覆盖大小和时长）</span>
+            </label>
+
+            <div class="btn-group">
+              <button type="submit" class="btn btn-primary" id="btnStartScan">
+                开始扫描入库
+              </button>
+              <button type="button" class="btn btn-danger" id="btnCancelScan" hidden>
+                取消扫描
+              </button>
+            </div>
+          </div>
+        </form>
+
+        <!-- 扫描实时进度 -->
+        <div class="scan-progress-box" id="scanProgressBox" hidden>
+          <div class="progress-meta">
+            <span id="progressMessage">准备就绪</span>
+            <span id="progressStats" class="mono"></span>
+          </div>
+          <progress id="scanProgressBar" max="100"></progress>
+          <div id="progressCurrentDir" class="progress-path mono"></div>
+        </div>
+      </section>
+
+      <!-- 全局看板筛选条 -->
+      <section class="filter-bar card" aria-label="看板全局筛选">
+        <div class="filter-controls">
+          <div class="field-inline">
+            <label for="globalDeviceFilter">设备类型</label>
+            <select id="globalDeviceFilter">
+              <option value="all">全部设备</option>
+              <option value="orbbec">有奥比设备</option>
+              <option value="non_orbbec">无奥比设备</option>
+            </select>
+          </div>
+          <div class="field-inline">
+            <label for="globalCategoryFilter">场景分类</label>
+            <select id="globalCategoryFilter">
+              <option value="">全部分类</option>
+            </select>
+          </div>
+          <div class="field-inline">
+            <label for="globalDateFrom">起始日期</label>
+            <input type="date" id="globalDateFrom">
+          </div>
+          <div class="field-inline">
+            <label for="globalDateTo">结束日期</label>
+            <input type="date" id="globalDateTo">
+          </div>
+          <button type="button" class="btn btn-ghost" id="btnResetGlobalFilter">重置筛选</button>
+        </div>
+      </section>
+
+      <!-- 总览 KPI 卡片 -->
+      <section class="kpi-grid" aria-label="总览核心指标">
+        <article class="kpi-card">
+          <span class="kpi-label">有效工作总数</span>
+          <strong class="kpi-value" id="kpiTotalSessions">0</strong>
+          <span class="kpi-sub" id="kpiDeviceSplit">有奥比 0 · 无奥比 0</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">基准视频总时长</span>
+          <strong class="kpi-value" id="kpiTotalDuration">0 小时</strong>
+          <span class="kpi-sub" id="kpiDurationDetail">00:00:00</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">数据累计总大小</span>
+          <strong class="kpi-value" id="kpiTotalSize">0 B</strong>
+          <span class="kpi-sub" id="kpiVideoSizeSub">纯视频 0 B</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">覆盖归一化场景</span>
+          <strong class="kpi-value" id="kpiSceneCount">0</strong>
+          <span class="kpi-sub" id="kpiCategoryCountSub">分类 0 个</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">有奥比时长占比</span>
+          <strong class="kpi-value" id="kpiOrbbecShare">0%</strong>
+          <span class="kpi-sub" id="kpiOrbbecDurationSub">有奥比 0s / 无奥比 0s</span>
+        </article>
+      </section>
+
+      <!-- 可视化图表区 -->
+      <section class="charts-grid" aria-label="可视化图表分析">
+        <article class="card chart-card chart-wide">
+          <div class="card-header">
+            <div>
+              <h3>场景工作量排行</h3>
+              <p class="card-desc">点击柱条可联动筛选下方明细</p>
+            </div>
+            <div class="segmented" role="group" aria-label="排行维度切换">
+              <button type="button" class="seg-btn active" data-metric="duration" id="btnChartDuration">按时长</button>
+              <button type="button" class="seg-btn" data-metric="size" id="btnChartSize">按大小</button>
+            </div>
+          </div>
+          <div id="sceneChartContainer" class="svg-chart-box"></div>
+        </article>
+
+        <article class="card chart-card">
+          <div class="card-header">
+            <div>
+              <h3>有奥比 vs 无奥比对比</h3>
+              <p class="card-desc">时长与工作次数占比</p>
+            </div>
+          </div>
+          <div id="deviceChartContainer" class="svg-chart-box"></div>
+        </article>
+
+        <article class="card chart-card chart-full">
+          <div class="card-header">
+            <div>
+              <h3>按日期采集趋势</h3>
+              <p class="card-desc">每日采集时长与有效工作数变化</p>
+            </div>
+          </div>
+          <div id="dateChartContainer" class="svg-chart-box"></div>
+        </article>
+      </section>
+
+      <!-- 分组汇总 Tab 面板 -->
+      <section class="card" aria-labelledby="summary-heading">
+        <div class="card-header">
+          <h2 id="summary-heading">多维汇总统计</h2>
+          <div class="tablist" role="tablist" aria-label="统计维度切换" id="summaryTablist">
+            <button type="button" role="tab" id="tab-scene" aria-selected="true" data-panel="panel-scene">按归一化场景</button>
+            <button type="button" role="tab" id="tab-category" aria-selected="false" data-panel="panel-category">按场景分类</button>
+            <button type="button" role="tab" id="tab-task" aria-selected="false" data-panel="panel-task">按原始任务</button>
+            <button type="button" role="tab" id="tab-person" aria-selected="false" data-panel="panel-person">按采集人员</button>
+          </div>
+        </div>
+
+        <div id="panel-scene" role="tabpanel" aria-labelledby="tab-scene">
+          <div class="table-wrapper" tabindex="0" role="region" aria-label="按归一化场景汇总表">
+            <table class="data-table">
+              <caption class="sr-only">按归一化场景汇总统计</caption>
+              <thead>
+                <tr>
+                  <th scope="col">归一化场景</th>
+                  <th scope="col">归属分类</th>
+                  <th scope="col" class="num">工作次数</th>
+                  <th scope="col" class="num">有奥比 / 无奥比</th>
+                  <th scope="col" class="num">总时长</th>
+                  <th scope="col" class="num">累计大小</th>
+                  <th scope="col" class="num">纯视频大小</th>
+                  <th scope="col">操作</th>
+                </tr>
+              </thead>
+              <tbody id="tbodySceneSummary"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="panel-category" role="tabpanel" aria-labelledby="tab-category" hidden>
+          <div class="table-wrapper" tabindex="0" role="region" aria-label="按场景分类汇总表">
+            <table class="data-table">
+              <caption class="sr-only">按场景分类汇总统计</caption>
+              <thead>
+                <tr>
+                  <th scope="col">场景分类</th>
+                  <th scope="col" class="num">工作次数</th>
+                  <th scope="col" class="num">有奥比 / 无奥比</th>
+                  <th scope="col" class="num">总时长</th>
+                  <th scope="col" class="num">累计大小</th>
+                  <th scope="col" class="num">纯视频大小</th>
+                  <th scope="col">操作</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyCategorySummary"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="panel-task" role="tabpanel" aria-labelledby="tab-task" hidden>
+          <div class="table-wrapper" tabindex="0" role="region" aria-label="按原始任务汇总表">
+            <table class="data-table">
+              <caption class="sr-only">按原始任务汇总统计</caption>
+              <thead>
+                <tr>
+                  <th scope="col">原始任务名</th>
+                  <th scope="col">分类</th>
+                  <th scope="col" class="num">工作次数</th>
+                  <th scope="col" class="num">有奥比 / 无奥比</th>
+                  <th scope="col" class="num">总时长</th>
+                  <th scope="col" class="num">累计大小</th>
+                  <th scope="col" class="num">纯视频大小</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyTaskSummary"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="panel-person" role="tabpanel" aria-labelledby="tab-person" hidden>
+          <div class="table-wrapper" tabindex="0" role="region" aria-label="按采集人员汇总表">
+            <table class="data-table">
+              <caption class="sr-only">按采集人员汇总统计</caption>
+              <thead>
+                <tr>
+                  <th scope="col">人员姓名</th>
+                  <th scope="col" class="num">身高 (cm)</th>
+                  <th scope="col" class="num">工作次数</th>
+                  <th scope="col" class="num">总时长</th>
+                  <th scope="col" class="num">累计大小</th>
+                  <th scope="col">操作</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyPersonSummary"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 明细记录表 -->
+      <section class="card" aria-labelledby="sessions-heading">
+        <div class="card-header">
+          <div>
+            <h2 id="sessions-heading">有效工作明细记录</h2>
+            <p class="card-desc" id="sessionsFilterSummary">共 0 条记录</p>
+          </div>
+          <div class="btn-group">
+            <button type="button" class="btn btn-secondary" id="btnBatchCategory" disabled>
+              批量修改分类 (<span id="selectedCountCat">0</span>)
+            </button>
+            <button type="button" class="btn btn-danger-outline" id="btnBatchDelete" disabled>
+              批量删除 (<span id="selectedCountDel">0</span>)
+            </button>
+            <button type="button" class="btn btn-secondary" id="btnExportCSV">
+              导出 CSV
+            </button>
+          </div>
+        </div>
+
+        <div class="detail-filters">
+          <div class="field-inline">
+            <label for="detailSceneFilter">归一化场景</label>
+            <select id="detailSceneFilter">
+              <option value="">全部场景</option>
+            </select>
+          </div>
+          <div class="field-inline field-grow">
+            <label for="detailKeywordInput">关键词搜索</label>
+            <input type="search" id="detailKeywordInput" placeholder="搜索人员、任务名、场景名或工作目录...">
+          </div>
+          <div class="field-inline">
+            <label for="detailPageSize">每页条数</label>
+            <select id="detailPageSize">
+              <option value="20">20</option>
+              <option value="50">50</option>
+              <option value="100">100</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="tableSortStatus" class="sr-only" role="status" aria-live="polite"></div>
+
+        <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="sessions-heading">
+          <table class="data-table sortable-table" id="sessionsTable">
+            <caption class="sr-only">有效采集工作明细列表</caption>
+            <thead>
+              <tr>
+                <th scope="col" class="col-check">
+                  <input type="checkbox" id="checkAllRows" aria-label="全选当前页记录">
+                </th>
+                <th scope="col" data-sort="work_date" aria-sort="descending">
+                  <button type="button" aria-description="Sortable" data-sort-col="work_date">日期</button>
+                </th>
+                <th scope="col" data-sort="category">
+                  <button type="button" aria-description="Sortable" data-sort-col="category">场景分类</button>
+                </th>
+                <th scope="col" data-sort="scene_name">
+                  <button type="button" aria-description="Sortable" data-sort-col="scene_name">归一化场景</button>
+                </th>
+                <th scope="col">原始任务名</th>
+                <th scope="col" data-sort="person_name">
+                  <button type="button" aria-description="Sortable" data-sort-col="person_name">人员 / 身高 / 序号</button>
+                </th>
+                <th scope="col" data-sort="has_orbbec">
+                  <button type="button" aria-description="Sortable" data-sort-col="has_orbbec">设备类型</button>
+                </th>
+                <th scope="col" class="num" data-sort="duration_sec">
+                  <button type="button" aria-description="Sortable" data-sort-col="duration_sec">基准时长</button>
+                </th>
+                <th scope="col" class="num" data-sort="total_size_bytes">
+                  <button type="button" aria-description="Sortable" data-sort-col="total_size_bytes">累计大小</button>
+                </th>
+                <th scope="col" class="num" data-sort="video_size_bytes">
+                  <button type="button" aria-description="Sortable" data-sort-col="video_size_bytes">纯视频大小</button>
+                </th>
+                <th scope="col">操作</th>
+              </tr>
+            </thead>
+            <tbody id="tbodySessions"></tbody>
+          </table>
+        </div>
+
+        <div class="pagination-bar">
+          <span id="paginationInfo">第 1 / 1 页</span>
+          <div class="btn-group">
+            <button type="button" class="btn btn-secondary" id="btnPrevPage">上一页</button>
+            <button type="button" class="btn btn-secondary" id="btnNextPage">下一页</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 扫描历史记录 -->
+      <section class="card" aria-labelledby="history-heading">
+        <div class="card-header">
+          <h2 id="history-heading">扫描历史记录</h2>
+          <button type="button" class="btn btn-ghost" id="btnReloadLogs">刷新历史</button>
+        </div>
+        <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="history-heading">
+          <table class="data-table">
+            <caption class="sr-only">历史磁盘扫描任务记录</caption>
+            <thead>
+              <tr>
+                <th scope="col">开始时间</th>
+                <th scope="col">扫描路径</th>
+                <th scope="col">指定分类</th>
+                <th scope="col">模式</th>
+                <th scope="col">状态</th>
+                <th scope="col" class="num">发现</th>
+                <th scope="col" class="num">新增</th>
+                <th scope="col" class="num">跳过</th>
+                <th scope="col" class="num">更新</th>
+                <th scope="col" class="num">失败</th>
+                <th scope="col">详情</th>
+              </tr>
+            </thead>
+            <tbody id="tbodyScanLogs"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 1. 磁盘目录选择模态框（支持多选） -->
+  <dialog id="dirBrowserDialog" closedby="any" aria-labelledby="dirBrowserTitle">
+    <div class="dialog-header">
+      <h1 id="dirBrowserTitle">选择要扫描的磁盘目录（可勾选多个）</h1>
+      <button type="button" class="btn-icon" id="btnCloseDirDialog" aria-label="关闭目录选择器">✕</button>
+    </div>
+    <div class="dialog-body">
+      <div class="drive-bar" id="driveBar" aria-label="可用磁盘分区"></div>
+      <div class="browser-nav">
+        <button type="button" class="btn btn-secondary" id="btnDirUp">返回上级</button>
+        <input type="text" id="browserCurrentPath" readonly aria-label="当前浏览路径">
+        <button type="button" class="btn btn-secondary" id="btnToggleCurrentDir">勾选当前目录</button>
+        <button type="button" class="btn btn-secondary" id="btnSelectAllSubDirs">全选本层</button>
+      </div>
+      <ul class="dir-list" id="dirList" aria-label="子目录列表"></ul>
+      <div class="browser-picked-box" id="browserPickedBox" hidden>
+        <div class="selected-paths-header">
+          <span id="browserPickedTitle">已勾选 0 个目录</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnClearPickedDirs">清空勾选</button>
+        </div>
+        <ul class="path-tag-list" id="browserPickedList"></ul>
+      </div>
+    </div>
+    <div class="dialog-footer">
+      <span id="browserHint" class="browser-hint"></span>
+      <div class="btn-group">
+        <button type="button" class="btn btn-secondary" id="btnCancelDirDialog">取消</button>
+        <button type="button" class="btn btn-primary" id="btnSelectCurrentDir" autofocus>确认添加</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 2. 批量修改场景分类模态框 -->
+  <dialog id="categoryDialog" closedby="any" aria-labelledby="categoryDialogTitle">
+    <form method="dialog" id="categoryDialogForm">
+      <div class="dialog-header">
+        <h1 id="categoryDialogTitle">批量修改场景分类</h1>
+        <button type="submit" value="cancel" class="btn-icon" aria-label="关闭窗口">✕</button>
+      </div>
+      <div class="dialog-body">
+        <p>将为选中的 <strong id="catTargetCount">0</strong> 条工作记录设置场景分类：</p>
+        <div class="field-group">
+          <label for="modalCategoryInput">场景分类名称（留空可清空分类）</label>
+          <input type="text" id="modalCategoryInput" placeholder="如：家居 / 工业 / 商超" autofocus>
+          <div class="chip-row">
+            <button type="button" class="chip modal-cat-chip" data-cat="家居">家居</button>
+            <button type="button" class="chip modal-cat-chip" data-cat="工业">工业</button>
+            <button type="button" class="chip modal-cat-chip" data-cat="商超">商超</button>
+            <button type="button" class="chip modal-cat-chip" data-cat="办公">办公</button>
+          </div>
+        </div>
+      </div>
+      <div class="dialog-footer">
+        <button type="submit" value="cancel" class="btn btn-secondary">取消</button>
+        <button type="submit" value="confirm" class="btn btn-primary">确认保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 3. 删除确认模态框 -->
+  <dialog id="deleteConfirmDialog" closedby="any" aria-labelledby="deleteDialogTitle">
+    <form method="dialog">
+      <div class="dialog-header">
+        <h1 id="deleteDialogTitle">确认删除记录？</h1>
+        <button type="submit" value="cancel" class="btn-icon" aria-label="关闭窗口">✕</button>
+      </div>
+      <div class="dialog-body">
+        <p id="deleteDialogDesc">此操作将从 SQLite 统计库中移除所选记录（不会删除磁盘上的原始视频文件）。</p>
+      </div>
+      <div class="dialog-footer">
+        <button type="submit" value="cancel" class="btn btn-secondary" autofocus>保留记录</button>
+        <button type="submit" value="delete" class="btn btn-danger">确认删除</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 4. 扫描异常详情模态框 -->
+  <dialog id="errorDetailDialog" closedby="any" aria-labelledby="errorDetailTitle">
+    <form method="dialog">
+      <div class="dialog-header">
+        <h1 id="errorDetailTitle">扫描异常目录详情</h1>
+        <button type="submit" value="close" class="btn-icon" aria-label="关闭窗口">✕</button>
+      </div>
+      <div class="dialog-body">
+        <ul id="errorDetailList" class="error-detail-list"></ul>
+      </div>
+      <div class="dialog-footer">
+        <button type="submit" value="close" class="btn btn-primary" autofocus>关闭</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 全局轻提示 -->
+  <div id="toastBanner" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
