@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -18,7 +19,7 @@ import (
 )
 
 func main() {
-	addr := flag.String("addr", "127.0.0.1:8080", "HTTP 服务监听地址")
+	addr := flag.String("addr", "0.0.0.0:8080", "HTTP 服务监听地址（默认监听所有网卡）")
 	dbPath := flag.String("db", "./video_stats.db", "SQLite 数据库文件路径")
 	openBrowser := flag.Bool("open", true, "启动后是否自动在默认浏览器打开可视化看板")
 	flag.Parse()
@@ -49,13 +50,13 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	url := "http://" + *addr
-	log.Printf("视频与场景统计系统已启动：%s （数据库：%s）", url, *dbPath)
+	browserURL := localBrowserURL(*addr)
+	log.Printf("视频与场景统计系统已启动，监听地址：%s（本机访问：%s，数据库：%s）", *addr, browserURL, *dbPath)
 
 	if *openBrowser {
 		go func() {
 			time.Sleep(350 * time.Millisecond)
-			openSystemBrowser(url)
+			openSystemBrowser(browserURL)
 		}()
 	}
 
@@ -95,4 +96,17 @@ func openSystemBrowser(url string) {
 		cmd = exec.Command("xdg-open", url)
 	}
 	_ = cmd.Start()
+}
+
+
+// localBrowserURL 将通配监听地址转换为本机浏览器可访问的地址。
+func localBrowserURL(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "http://" + addr
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port)
 }
