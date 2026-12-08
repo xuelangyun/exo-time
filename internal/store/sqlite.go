@@ -97,6 +97,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_category ON work_sessions(category);
 CREATE INDEX IF NOT EXISTS idx_sessions_orbbec ON work_sessions(has_orbbec);
 CREATE INDEX IF NOT EXISTS idx_sessions_person ON work_sessions(person_name);
 CREATE INDEX IF NOT EXISTS idx_sessions_source_os ON work_sessions(source_os);
+CREATE INDEX IF NOT EXISTS idx_sessions_scanned_at ON work_sessions(scanned_at);
 
 CREATE TABLE IF NOT EXISTS scan_logs (
 	id INTEGER PRIMARY KEY AUTOINCREMENT, -- 扫描日志主键ID
@@ -689,10 +690,14 @@ func normalizeDateInput(raw string) string {
 	return s
 }
 
-// resolveSortOrder 白名单校验排序字段与方向，防止 SQL 注入
+// resolveSortOrder 白名单校验排序字段与方向，防止 SQL 注入（默认按最新入库优先）
 func resolveSortOrder(sortBy, sortOrder string) string {
-	col := "work_date"
+	col := "scanned_at"
 	switch sortBy {
+	case "scanned_at":
+		col = "scanned_at"
+	case "id":
+		col = "id"
 	case "work_date":
 		col = "work_date"
 	case "scene_name":

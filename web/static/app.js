@@ -13,7 +13,7 @@
     detailFilter: {
       scene_name: "",
       keyword: "",
-      sort_by: "work_date",
+      sort_by: "scanned_at",
       sort_order: "desc",
       page: 1,
       page_size: 20,
@@ -598,6 +598,7 @@
     }
 
     if (state.lastScanRunning && !prog.running) {
+      state.detailFilter.page = 1;
       loadDashboardAndSessions();
       loadScanLogs();
       if ((prog.duplicate_count || 0) > 0 && prog.scan_id > 0) {

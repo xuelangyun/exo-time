@@ -277,3 +277,49 @@ func TestStoreCommentsEnvSettingsAndCrossPlatformMerge(t *testing.T) {
 		t.Fatalf("期望合并后为双端路径，实际: %+v", got)
 	}
 }
+
+func TestQuerySessionsDefaultOrderByLatestIngest(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "order.db")
+	st, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("打开测试数据库失败: %v", err)
+	}
+	defer st.Close()
+
+	// 先写入日期较新的记录，再写入日期较旧但刚入库的记录
+	first := model.SessionRecord{
+		RelDirPath:  "20261202/任务A/user-170-1",
+		WorkDate:    "20261202",
+		RawTaskName: "任务A",
+		SceneName:   "任务A",
+		SessionName: "user-170-1",
+		DurationSec: 60,
+		SourceOS:    "linux",
+		ScannedAt:   "2026-12-08T10:00:00Z",
+	}
+	second := model.SessionRecord{
+		RelDirPath:  "20260801/任务B/user-170-2",
+		WorkDate:    "20260801",
+		RawTaskName: "任务B",
+		SceneName:   "任务B",
+		SessionName: "user-170-2",
+		DurationSec: 60,
+		SourceOS:    "linux",
+		ScannedAt:   "2026-12-08T10:05:00Z",
+	}
+
+	if _, err := st.UpsertSession(first, false); err != nil {
+		t.Fatalf("写入第一条记录失败: %v", err)
+	}
+	if _, err := st.UpsertSession(second, false); err != nil {
+		t.Fatalf("写入第二条记录失败: %v", err)
+	}
+
+	listed, err := st.QuerySessions(model.SessionFilter{})
+	if err != nil || len(listed.Items) != 2 {
+		t.Fatalf("查询默认排序失败: items=%+v err=%v", listed.Items, err)
+	}
+	if listed.Items[0].WorkDate != "20260801" {
+		t.Fatalf("期望刚入库的 20260801 排在第一位，实际=%q", listed.Items[0].WorkDate)
+	}
+}
